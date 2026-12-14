@@ -21,6 +21,7 @@ use drivenbymoss::controller::electra::surface as electra;
 use drivenbymoss::controller::maschine::jam::surface_link as jam_surface;
 use drivenbymoss::framework::ctx::Ctx;
 use drivenbymoss::framework::ids::{Modes, Views};
+use drivenbymoss::framework::page_surface::client::{EncoderFunction, PadFunction};
 use drivenbymoss::framework::page_surface::view::palette_index;
 use drivenbymoss::framework::surface_link::{LinkState, Rgb, SlotKind};
 use drivenbymoss::protocol::{Chan, Cmd, HostPageLayout, ValueOp};
@@ -699,6 +700,11 @@ fn generic_input() {
     rig.jam_cc(JAM_KNOB_TURN, 1);
     rig.advance(30);
     assert_eq!(ctrl_sent(&rig), [sysex(&[0x14, 0x53], &[1, 4, 0, 1])]);
+    // Strip 7 on the 6-wide page: the selected slot too (fine)
+    rig.jam_cc(JAM_FADER1 + 6, 64);
+    rig.jam_cc(JAM_FADER1 + 6, 65);
+    rig.advance(30);
+    assert_eq!(ctrl_sent(&rig), [sysex(&[0x14, 0x53], &[1, 1, 0, 1])]);
     // A control with one value has no handles
     rig.jam_pad(2, 2);
     rig.jam_press(JAM_NAV_RIGHT);
@@ -857,9 +863,11 @@ fn jam_slot_roles() {
     assert_eq!(palette_index_for_role(ctx, Rgb::new(0, 0, 0), ColorRole::Normal), 0, "black is off");
 }
 
-/// The host page strips use their own client on the host source (the Grid layout) with the Electra
-/// there too; Select + CONTROL from them goes host pages → Electra pages → off (back to the
-/// strips); `Shown` follows: the strips' off before the full surface's on and back.
+/// The host page strips use their own client on the host source (the Grid layout, one row) with the
+/// Electra there too; Select + CONTROL from them goes host pages → Electra pages → off (back to
+/// the strips); `Shown` follows: the strips' off before the full surface's on and back. The full
+/// surface shows the host in the Grid layout too (6 rows, its own mapping: pad columns 2-7,
+/// strips 2-7), the Electra in the mapping of before (strip 7 the selected slot, 8 the extra).
 #[test]
 fn host_page_strips_with_the_electra() {
     let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
@@ -871,9 +879,16 @@ fn host_page_strips_with_the_electra() {
     assert_eq!(client.borrow().source_state(0), LinkState::Attached);
     assert_eq!(client.borrow().source_state(jam_surface::HOST_SOURCE), LinkState::Attached);
     assert!(strips.borrow().is_attached());
-    let host_shows = |rig: &Rig| -> Vec<(HostPageLayout, bool)> {
-        rig.jam_backend().take_calls().commands().filter_map(|c| if let Cmd::HostPageShow { layout, value, .. } = c { Some((layout, value)) } else { None }).collect()
+    // The layout and the rows of the shows (the strips: 1 row; the full surface: 6)
+    let host_shows = |rig: &Rig| -> Vec<(HostPageLayout, usize, bool)> {
+        rig.jam_backend()
+            .take_calls()
+            .commands()
+            .filter_map(|c| if let Cmd::HostPageShow { columns: 6, rows, encoders: 6, rows_per_set: 1, layout, value } = c { Some((layout, rows, value)) } else { None })
+            .collect()
     };
+    let (grid, full) = (HostPageLayout::Grid, 6);
+    let cell = |row, column| PadFunction::Cell { row, column };
     host_shows(&rig);
 
     // CONTROL twice: the strips on the host's Grid layout, the full surface not shown
@@ -882,32 +897,59 @@ fn host_page_strips_with_the_electra() {
     rig.advance(60);
     assert!(rig.jam_ctx().modes.is_active(Modes::HostStrips));
     assert_eq!((strips.borrow().is_shown(), client.borrow().is_shown()), (true, false));
-    assert_eq!(host_shows(&rig), [(HostPageLayout::Grid, true)]);
+    assert_eq!(host_shows(&rig), [(grid, 1, true)]);
 
-    // Select + CONTROL: the full surface with the host source (its Default layout)
+    // Select + CONTROL: the full surface with the host source (the Grid layout, 6 rows) in its
+    // mapping: the cells in pad columns 2-7, strips 2-7 the row
     rig.toggle_surface();
     rig.advance(30);
     assert!(jam_surface::is_active(rig.jam_ctx()));
     assert_eq!(client.borrow().current_source(), jam_surface::HOST_SOURCE);
-    assert_eq!(host_shows(&rig), [(HostPageLayout::Grid, false), (HostPageLayout::Default, true)]);
-    // Then the Electra: the host is no longer shown
+    assert_eq!(host_shows(&rig), [(grid, 1, false), (grid, full, true)]);
+    {
+        let client = client.borrow();
+        let mapping = client.mapping();
+        assert_eq!((mapping.pad_function(0, 1), mapping.pad_function(1, 1), mapping.pad_function(6, 6), mapping.pad_function(7, 6)), (PadFunction::None, cell(0, 0), cell(5, 5), PadFunction::None));
+        assert_eq!(mapping.encoders, [EncoderFunction::None, EncoderFunction::RowSlot(0), EncoderFunction::RowSlot(1), EncoderFunction::RowSlot(2), EncoderFunction::RowSlot(3), EncoderFunction::RowSlot(4), EncoderFunction::RowSlot(5), EncoderFunction::None]);
+    }
+    // Then the Electra: the host is no longer shown; the Electra's mapping (left-aligned, strip 7
+    // the selected slot or column 7, strip 8 the extra or column 8)
     rig.toggle_surface();
     rig.advance(30);
     assert_eq!(client.borrow().current_source(), 0);
-    assert_eq!(host_shows(&rig), [(HostPageLayout::Default, false)]);
+    assert_eq!(host_shows(&rig), [(grid, full, false)]);
     assert!(notified(rig.jam_app(), "Surface: Electra One"));
+    {
+        let client = client.borrow();
+        let mapping = client.mapping();
+        assert_eq!((mapping.pad_function(0, 1), mapping.pad_function(7, 6)), (cell(0, 0), cell(5, 7)));
+        assert_eq!(mapping.encoders[6..], [EncoderFunction::RowSlotOrSelected { column: 6, fine: true }, EncoderFunction::RowSlotOrExtra { column: 7, index: 0 }]);
+    }
     // Then off: the strips on the host again
     rig.toggle_surface();
     rig.advance(30);
     assert!(!jam_surface::is_active(rig.jam_ctx()));
     assert!(rig.jam_ctx().modes.is_active(Modes::HostStrips));
     assert_eq!((strips.borrow().is_shown(), client.borrow().is_shown()), (true, false));
-    assert_eq!(host_shows(&rig), [(HostPageLayout::Grid, true)]);
+    assert_eq!(host_shows(&rig), [(grid, 1, true)]);
 
-    // Without the strips Select + CONTROL starts with the Electra (as before)
+    // Without the strips Select + CONTROL starts with the Electra (as before), then the host
+    // (its show on), then off (its show off)
     rig.jam_press(JAM_LEVEL);
     rig.advance(30);
-    assert_eq!(host_shows(&rig), [(HostPageLayout::Grid, false)]);
+    assert_eq!(host_shows(&rig), [(grid, 1, false)]);
     rig.toggle_surface();
+    rig.advance(30);
     assert_eq!(client.borrow().current_source(), 0);
+    assert!(host_shows(&rig).is_empty());
+    rig.toggle_surface();
+    rig.advance(30);
+    assert_eq!(client.borrow().current_source(), jam_surface::HOST_SOURCE);
+    assert_eq!(client.borrow().mapping().pad_function(1, 1), cell(0, 0));
+    assert_eq!(host_shows(&rig), [(grid, full, true)]);
+    rig.toggle_surface();
+    rig.advance(30);
+    assert!(!jam_surface::is_active(rig.jam_ctx()));
+    assert!(rig.jam_ctx().modes.is_active(Modes::Volume));
+    assert_eq!(host_shows(&rig), [(grid, full, false)]);
 }

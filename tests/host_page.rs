@@ -1,9 +1,10 @@
 // Copyright (c) 2026 Hannes Janetzek
 // Licensed under LGPLv3 - http://www.gnu.org/licenses/lgpl-3.0.txt
 
-//! The host's parameter pages on the Maschine JAM (doc/HOST_PAGE_PLAN.md): the host reports a
-//! zynthian-like 8x6 page (`/hostpage/…`), the JAM shows it in its layout (the page list in row 1,
-//! the cells in rows 2-7, the sections in row 8, the strips on the active row) and sends its
+//! The host's parameter pages on the Maschine JAM (doc/HOST_PAGE_PLAN.md): the host reports its
+//! pages in zynthian's Grid layout (`/hostpage/…`, rows of 6 cells), the JAM shows them in its
+//! layout (the page list in row 1, the cells in rows 2-7 and pad columns 2-7, the sections in
+//! row 8, strips 2-7 on the active row) and sends its
 //! input as typed `hostpage …` commands. The selection is the host's: the JAM shows what is
 //! reported, and a selecting input is only a command.
 
@@ -41,64 +42,6 @@ fn config_dir(name: &str) -> String {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("DrivenByMoss4Reaper.config"), "CONTROLLER_INSTANCE0=de.mossgrabers.reaper.controller.ni.maschine.jam.MaschineJamControllerInstance\n").unwrap();
     dir.to_str().unwrap().to_string()
-}
-
-/// A page as zynthian's grid8x6 would report it: 2 control sets of 4 cells a row, 3 sections.
-fn page_report(epoch: i32, set: i32, cell: i32) -> String {
-    let mut lines = vec![
-        format!("hostpage/epoch {epoch}"),
-        "hostpage/exists 1".into(),
-        "hostpage/title Host · Synth".into(),
-        "hostpage/columns 8".into(),
-        "hostpage/rows 6".into(),
-        "hostpage/page/count 2".into(),
-        "hostpage/page/0/name Chain Mixer".into(),
-        "hostpage/page/1/name Helm Voices".into(),
-        "hostpage/page/selected 0".into(),
-        "hostpage/section/count 2".into(),
-        "hostpage/section/0/name Chain".into(),
-        "hostpage/section/0/color 200 200 200".into(),
-        "hostpage/section/1/name Helm".into(),
-        "hostpage/section/1/color 255 80 0".into(),
-        "hostpage/set/count 3".into(),
-    ];
-    for (s, (name, section)) in [("Mixer", 0), ("Osc 1", 1), ("Filter", 1)].iter().enumerate() {
-        lines.push(format!("hostpage/set/{s}/name {name}"));
-        lines.push(format!("hostpage/set/{s}/section {section}"));
-        lines.push(format!("hostpage/set/{s}/color {}", if *section == 0 { "200 200 200" } else { "255 80 0" }));
-    }
-    // Row 0: Mixer (4 cells), Osc 1 (4 cells); row 1: Filter (3 cells, a gap)
-    let cells: [(usize, i32, &str, f64, &str, i32, i32); 11] = [
-        (0, 1, "Level", 0.9, "-6.0 dB", 0, 0),
-        (1, 1, "Balance", 0.5, "C", 0, 0),
-        (2, 3, "Mute", 0.0, "Off", 2, 0),
-        (3, 4, "Panic", 0.0, "Fire", 0, 0),
-        (4, 2, "Wave", 0.5, "Saw", 5, 1),
-        (5, 1, "Transpose", 0.5, "0 st", 49, 1),
-        (6, 1, "Tune", 0.5, "+0 ct", 0, 1),
-        (7, 1, "Volume", 0.7, "70 %", 0, 1),
-        (8, 1, "Cutoff", 0.25, "2.00 kHz", 0, 2),
-        (9, 1, "Resonance", 0.3, "30 %", 0, 2),
-        (10, 2, "Style", 0.0, "12 dB", 4, 2),
-    ];
-    for (cell, kind, name, value, text, steps, set) in cells {
-        let color = if set == 0 { "200 200 200" } else { "255 80 0" };
-        lines.extend([
-            format!("hostpage/cell/{cell}/kind {kind}"),
-            format!("hostpage/cell/{cell}/name {name}"),
-            format!("hostpage/cell/{cell}/color {color}"),
-            format!("hostpage/cell/{cell}/value {value}"),
-            format!("hostpage/cell/{cell}/text {text}"),
-            format!("hostpage/cell/{cell}/steps {steps}"),
-            format!("hostpage/cell/{cell}/enabled 1"),
-            format!("hostpage/cell/{cell}/set {set}"),
-        ]);
-    }
-    lines.push(format!("hostpage/set/selected {set}"));
-    lines.push(format!("hostpage/section/selected {}", if set == 0 { 0 } else { 1 }));
-    lines.push(format!("hostpage/row {}", set / 2));
-    lines.push(format!("hostpage/cell/selected {cell}"));
-    lines.join("\n") + "\n"
 }
 
 struct Rig {
@@ -196,26 +139,27 @@ fn shows_the_host_page_and_sends_the_input() {
     assert_eq!(client.borrow().source_state(1), LinkState::Attached);
     rig.commands();
 
-    // Select + CONTROL: the Electra is not there, so the host's pages; the host is told
+    // Select + CONTROL: the Electra is not there, so the host's pages in the Grid layout (6 × 6)
     rig.select_control();
     assert!(rig.ctx().views.is_active(Views::SurfaceLink));
     assert_eq!(client.borrow().current_source(), 1);
-    assert_eq!(rig.host_commands(), [cmd_text(Cmd::HostPageShow { columns: 8, rows: 6, encoders: 8, rows_per_set: 1, layout: HostPageLayout::Default, value: true })]);
+    assert!(jam_surface::shows_host(rig.ctx()));
+    assert_eq!(rig.host_commands(), [show(true)]);
 
-    // The host's dump
-    rig.app.update_model(&page_report(1, 1, 4));
+    // The host's dump (page 0 of 2, row 1: the set Helm 1, the cell Wave selected)
+    rig.app.update_model(&grid_report(1, 0, 1));
     rig.advance(60);
     assert_eq!(client.borrow().provider_name(), "Host · Synth");
     assert!(rig.app.take_notifications().contains("Surface: Host"));
     let model = client.borrow().model().clone();
-    assert_eq!((model.columns, model.rows, model.slots.len()), (8, 6, 48));
-    assert_eq!((model.slots[4].kind, model.slots[4].name.as_str(), model.slots[4].value_text.as_str(), model.slots[4].steps), (SlotKind::List, "Wave", "Saw", 5));
+    assert_eq!((model.columns, model.rows, model.slots.len()), (6, 3, 18));
+    assert_eq!((model.slots[6].kind, model.slots[6].name.as_str(), model.slots[6].value_text.as_str()), (SlotKind::List, "Wave", "Saw"));
     assert_eq!((model.slots[2].kind, model.slots[3].kind), (SlotKind::Pad, SlotKind::Pad));
-    assert_eq!((model.active_set, model.active_row, model.selected_slot, model.active_section), (Some(1), 0, Some(4), Some(1)));
-    assert_eq!(model.slots[11].kind, SlotKind::Empty);
+    assert_eq!((model.active_set, model.active_row, model.selected_slot, model.active_section), (Some(1), 1, Some(6), Some(1)));
+    assert_eq!(model.slots[4].kind, SlotKind::Empty);
 
     // The grid: the page list in row 1 (2 pages, the first orange; a next page, no previous),
-    // the cells in rows 2-7 over 8 columns, the sections in row 8
+    // the cells in rows 2-7 in pad columns 2-7 (columns 1 and 8 off), the sections in row 8
     use drivenbymoss::controller::maschine::core::colors::{COLOR_AMBER_LO, COLOR_ORANGE};
     assert_eq!(rig.pad_color(0, 0), COLOR_ORANGE);
     assert_eq!(rig.pad_color(1, 0), COLOR_AMBER_LO);
@@ -223,50 +167,61 @@ fn shows_the_host_page_and_sends_the_input() {
     assert_eq!(rig.pad_color(6, 0), 0);
     assert_ne!(rig.pad_color(7, 0), 0);
     let orange = palette_index(rig.ctx(), Rgb::new(255, 80, 0));
-    // The active set (Osc 1) at full level, the other cells one level lower (NI's palette)
-    assert_eq!(rig.pad_color(5, 1), orange);
-    assert_ne!(rig.pad_color(0, 2), 0);
-    assert_ne!(rig.pad_color(0, 2), orange, "outside the active set: dimmer");
-    assert_eq!(rig.pad_color(3, 2), 0, "the gap of the Filter page");
-    assert_eq!(rig.pad_color(0, 3), 0, "row 3 has no page");
+    // The active row (set Helm 1) at full level, the other rows one level lower (NI's palette)
+    assert_eq!(rig.pad_color(2, 2), orange, "Transpose: row 1, column 1");
+    assert_eq!(rig.pad_color(6, 2), orange, "Resonance: row 1, column 5");
+    assert_ne!(rig.pad_color(1, 1), 0, "Level: row 0, column 0");
+    assert_ne!(rig.pad_color(1, 3), 0, "Style: row 2, column 0");
+    assert_ne!(rig.pad_color(1, 3), orange, "outside the active set: dimmer");
+    assert_eq!(rig.pad_color(5, 1), 0, "the empty cell 4");
+    assert_eq!(rig.pad_color(1, 4), 0, "row 3 has no page");
+    for y in 1..7 {
+        assert_eq!((rig.pad_color(0, y), rig.pad_color(7, y)), (0, 0), "pad columns 1 and 8 are off");
+    }
     assert_eq!(rig.pad_color(1, 7), orange, "the active section");
     assert_ne!(rig.pad_color(0, 7), 0);
     assert_eq!(rig.pad_color(2, 7), 0);
 
-    // Strips 1-8: the 8 cells of the active row
+    // Strips 2-7: the 6 cells of the active row (cells 6-11), 1 and 8 dark
     let strips = jam_surface::fader_configs(rig.ctx()).unwrap();
-    assert_eq!(strips[0].value, 114, "Level 0.9");
-    assert_eq!(strips[7].value, 89, "Volume 0.7: strip 8 is column 8");
+    assert_eq!(strips.iter().map(|s| s.value).collect::<Vec<_>>(), [0, 64, 64, 64, 89, 32, 38, 0]);
+    assert_eq!((strips[0].color, strips[7].color), (0, 0));
 
-    // Strip 8 turns Volume by the travel; its touch touches it
-    rig.cc(JAM_FADER_TOUCH1 + 7, 127);
-    rig.cc(JAM_FADER1 + 7, 60);
-    rig.cc(JAM_FADER1 + 7, 64);
-    rig.cc(JAM_FADER_TOUCH1 + 7, 0);
+    // Strip 7 turns Resonance (column 5) by the travel; its touch touches it; strips 1 and 8:
+    // nothing
+    rig.cc(JAM_FADER_TOUCH1 + 6, 127);
+    rig.cc(JAM_FADER1 + 6, 60);
+    rig.cc(JAM_FADER1 + 6, 64);
+    rig.cc(JAM_FADER_TOUCH1 + 6, 0);
+    for strip in [0, 7] {
+        rig.cc(JAM_FADER_TOUCH1 + strip, 127);
+        rig.cc(JAM_FADER1 + strip, 30);
+        rig.cc(JAM_FADER1 + strip, 40);
+        rig.cc(JAM_FADER_TOUCH1 + strip, 0);
+    }
     rig.advance(30);
     assert_eq!(
         rig.host_commands(),
         [
-            cmd_text(Cmd::HostPageCellTouch { cell: 7, epoch: 1, value: true }),
-            cmd_text(Cmd::HostPageCellTurn { cell: 7, epoch: 1, unit: TurnUnit::Travel, resolution: Resolution::Normal, delta: 4 }),
-            cmd_text(Cmd::HostPageCellTouch { cell: 7, epoch: 1, value: false }),
+            cmd_text(Cmd::HostPageCellTouch { cell: 11, epoch: 1, value: true }),
+            cmd_text(Cmd::HostPageCellTurn { cell: 11, epoch: 1, unit: TurnUnit::Travel, resolution: Resolution::Normal, delta: 4 }),
+            cmd_text(Cmd::HostPageCellTouch { cell: 11, epoch: 1, value: false }),
         ]
     );
 
-    // The main encoder turns the selected cell (Wave) in detents, its push resets it
-    rig.cc(JAM_KNOB_TURN, 1);
+    // The main encoder steps the rows (the host's sets); its push resets the selected cell (Wave)
+    rig.encoder(1);
+    rig.encoder(-1);
     rig.press(JAM_KNOB_PUSH);
     rig.advance(30);
-    assert_eq!(
-        rig.host_commands(),
-        [
-            cmd_text(Cmd::HostPageCellTurn { cell: 4, epoch: 1, unit: TurnUnit::Detent, resolution: Resolution::Normal, delta: 1 }),
-            cmd_text(Cmd::HostPageCellReset { cell: 4, epoch: 1 }),
-        ]
-    );
+    assert_eq!(rig.host_commands(), [cmd_text(Cmd::HostPageSet { set: 2 }), cmd_text(Cmd::HostPageSet { set: 0 }), cmd_text(Cmd::HostPageCellReset { cell: 6, epoch: 1 })]);
 
-    // Selecting input is only a command: the model keeps the host's selection
-    rig.pad(1, 2);
+    // Selecting input is only a command: the model keeps the host's selection. The pads of
+    // columns 2-7 are the cells row × 6 + column; columns 1 and 8 nothing
+    rig.pad(2, 2);
+    rig.pad(0, 2);
+    rig.pad(7, 2);
+    rig.pad(6, 1);
     rig.press(JAM_NAV_DOWN);
     rig.press(JAM_NAV_LEFT);
     rig.press(JAM_NAV_RIGHT);
@@ -277,9 +232,11 @@ fn shows_the_host_page_and_sends_the_input() {
     assert_eq!(
         rig.host_commands(),
         [
-            cmd_text(Cmd::HostPageCellPress { cell: 9, epoch: 1, value: true }),
-            cmd_text(Cmd::HostPageCellPress { cell: 9, epoch: 1, value: false }),
-            cmd_text(Cmd::HostPageRow { row: 1 }),
+            cmd_text(Cmd::HostPageCellPress { cell: 7, epoch: 1, value: true }),
+            cmd_text(Cmd::HostPageCellPress { cell: 7, epoch: 1, value: false }),
+            cmd_text(Cmd::HostPageCellPress { cell: 5, epoch: 1, value: true }),
+            cmd_text(Cmd::HostPageCellPress { cell: 5, epoch: 1, value: false }),
+            cmd_text(Cmd::HostPageRow { row: 2 }),
             cmd_text(Cmd::HostPageSet { set: 0 }),
             cmd_text(Cmd::HostPageSet { set: 2 }),
             cmd_text(Cmd::HostPageSection { section: 0 }),
@@ -288,40 +245,61 @@ fn shows_the_host_page_and_sends_the_input() {
         ]
     );
     let model = client.borrow().model().clone();
-    assert_eq!((model.active_set, model.active_row, model.selected_slot), (Some(1), 0, Some(4)));
+    assert_eq!((model.active_set, model.active_row, model.selected_slot), (Some(1), 1, Some(6)));
 
     // The host applies a selection (its screen, or the JAM's press) and reports it: the JAM follows
-    rig.app.update_model("hostpage/set/selected 2\nhostpage/section/selected 1\nhostpage/row 1\nhostpage/cell/selected 9\n");
+    rig.app.update_model("hostpage/set/selected 0\nhostpage/section/selected 0\nhostpage/row 0\nhostpage/cell/selected 0\n");
     rig.advance(30);
     let model = client.borrow().model().clone();
-    assert_eq!((model.active_set, model.active_row, model.selected_slot), (Some(2), 1, Some(9)));
-    let orange = palette_index(rig.ctx(), Rgb::new(255, 80, 0));
-    assert_ne!(rig.pad_color(5, 1), orange, "Osc 1 is no longer the active set");
-    assert_eq!(rig.pad_color(0, 2), orange, "Filter is");
+    assert_eq!((model.active_set, model.active_row, model.selected_slot), (Some(0), 0, Some(0)));
+    assert_ne!(rig.pad_color(2, 2), orange, "Helm 1 is no longer the active set");
     let strips = jam_surface::fader_configs(rig.ctx()).unwrap();
-    assert_eq!(strips[0].value, 32, "the strips on row 2: Cutoff 0.25");
-    // UP: the row before
+    assert_eq!(strips[1].value, 114, "the strips on row 0: Level 0.9");
+    // UP at the first row: nothing; the main encoder back at the first row of the first page:
+    // nothing
     rig.press(JAM_NAV_UP);
-    rig.advance(30);
-    assert_eq!(rig.host_commands(), [cmd_text(Cmd::HostPageRow { row: 0 })]);
+    rig.encoder(-1);
+    assert!(rig.host_commands().is_empty());
 
     // A value change of the host: the strip follows
-    rig.app.update_model("hostpage/cell/8/value 0.5\nhostpage/cell/8/text 4.00 kHz\n");
+    rig.app.update_model("hostpage/cell/1/value 0.25\nhostpage/cell/1/text R 50\n");
     rig.advance(30);
-    assert_eq!(jam_surface::fader_configs(rig.ctx()).unwrap()[0].value, 64);
-    assert_eq!(client.borrow().model().slots[8].value_text, "4.00 kHz");
+    assert_eq!(jam_surface::fader_configs(rig.ctx()).unwrap()[2].value, 32);
+    assert_eq!(client.borrow().model().slots[1].value_text, "R 50");
 
-    // A new epoch (another chain): the cell commands carry it
-    rig.app.update_model(&page_report(2, 0, 0));
+    // At the last row of the page the encoder reaches the next page; at the first row of the
+    // next page the previous page's last row. A new epoch (another chain): the commands carry it
+    rig.app.update_model(&grid_report(2, 0, 2));
     rig.advance(30);
-    rig.cc(JAM_KNOB_TURN, 127);
+    rig.encoder(1);
+    rig.app.update_model(&grid_report(2, 1, 0));
     rig.advance(30);
-    assert_eq!(rig.host_commands(), [cmd_text(Cmd::HostPageCellTurn { cell: 0, epoch: 2, unit: TurnUnit::Detent, resolution: Resolution::Normal, delta: -1 })]);
+    rig.encoder(-1);
+    rig.cc(JAM_FADER_TOUCH1 + 1, 127);
+    rig.cc(JAM_FADER1 + 1, 64);
+    rig.cc(JAM_FADER1 + 1, 63);
+    rig.cc(JAM_FADER_TOUCH1 + 1, 0);
+    rig.advance(30);
+    let commands: Vec<String> = rig.host_commands().into_iter().filter(|c| !c.contains("Touch")).collect();
+    assert_eq!(
+        commands,
+        [
+            cmd_text(Cmd::HostPagePage { end: PageEnd::First, page: 1 }),
+            cmd_text(Cmd::HostPagePage { end: PageEnd::Last, page: 0 }),
+            cmd_text(Cmd::HostPageCellTurn { cell: 0, epoch: 2, unit: TurnUnit::Travel, resolution: Resolution::Normal, delta: -1 }),
+        ]
+    );
+    // Shift + the main encoder: the selected cell (Level), fine
+    rig.app.on_midi_event(J_IN, &SHIFT_DOWN);
+    rig.encoder(1);
+    rig.app.on_midi_event(J_IN, &SHIFT_UP);
+    rig.advance(30);
+    assert_eq!(rig.host_commands(), [cmd_text(Cmd::HostPageCellTurn { cell: 0, epoch: 2, unit: TurnUnit::Detent, resolution: Resolution::Fine, delta: 1 })]);
 
     // Select + CONTROL again: no further source, off; the host is told
     rig.select_control();
     assert!(!jam_surface::is_active(rig.ctx()));
-    assert_eq!(rig.host_commands(), [cmd_text(Cmd::HostPageShow { columns: 8, rows: 6, encoders: 8, rows_per_set: 1, layout: HostPageLayout::Default, value: false })]);
+    assert_eq!(rig.host_commands(), [show(false)]);
 }
 
 #[test]
@@ -332,7 +310,7 @@ fn a_track_change_keeps_the_host_page() {
     rig.app.update_model("track/count 4\ntrack/1/exists 1\ntrack/1/name Drums\ntrack/2/exists 1\ntrack/2/name Bass\ntrack/3/exists 1\ntrack/3/name Keys\n");
     rig.advance(60);
     rig.select_control();
-    rig.app.update_model(&page_report(1, 1, 4));
+    rig.app.update_model(&grid_report(1, 0, 1));
     rig.advance(60);
     assert!(jam_surface::is_active(rig.ctx()));
     rig.commands();
@@ -341,14 +319,14 @@ fn a_track_change_keeps_the_host_page() {
     rig.advance(60);
     assert!(jam_surface::is_active(rig.ctx()));
     assert!(rig.ctx().views.is_active(Views::SurfaceLink));
-    assert!(!rig.host_commands().contains(&cmd_text(Cmd::HostPageShow { columns: 8, rows: 6, encoders: 8, rows_per_set: 1, layout: HostPageLayout::Default, value: false })));
+    assert!(!rig.host_commands().contains(&show(false)));
 }
 
 #[test]
 fn the_notification_shows_the_new_title_after_switching_on() {
     let mut rig = Rig::new(true);
     rig.select_control();
-    rig.app.update_model(&page_report(1, 1, 4));
+    rig.app.update_model(&grid_report(1, 0, 1));
     rig.advance(60);
     assert!(rig.app.take_notifications().contains("Surface: Host · Synth"));
     // Off, another chain in the host, on again: the client still has the old title at first
@@ -356,7 +334,7 @@ fn the_notification_shows_the_new_title_after_switching_on() {
     assert!(!jam_surface::is_active(rig.ctx()));
     rig.select_control();
     rig.app.take_notifications();
-    rig.app.update_model(&(page_report(2, 1, 4) + "hostpage/title Host · Bass\n"));
+    rig.app.update_model(&(grid_report(2, 0, 1) + "hostpage/title Host · Bass\n"));
     rig.advance(60);
     let notifications = rig.app.take_notifications();
     assert!(notifications.contains("Surface: Host · Bass"), "{notifications}");
@@ -370,26 +348,26 @@ fn the_notification_shows_the_new_title_after_switching_on() {
 fn select_and_a_strip_touch_assign_a_cell_to_a_remote_slot() {
     let mut rig = Rig::new(true);
     rig.select_control();
-    rig.app.update_model(&page_report(1, 1, 4));
+    rig.app.update_model(&grid_report(1, 0, 1));
     rig.advance(60);
     rig.app.take_notifications();
     rig.commands();
 
-    // Select held, strips 1 and 3 touched: the active row's (row 0) cells 0 and 2 go to the
-    // remote slots 0 and 2; no touch of the cells
+    // Select held, strips 2 and 4 touched: the active row's (row 1) cells 6 and 8 go to the
+    // remote slots 1 and 3; strip 1 has no cell; no touch of the cells
     rig.cc(JAM_SELECT, 127);
-    rig.cc(JAM_FADER_TOUCH1, 127);
-    rig.cc(JAM_FADER_TOUCH1, 0);
-    rig.cc(JAM_FADER_TOUCH1 + 2, 127);
-    rig.cc(JAM_FADER_TOUCH1 + 2, 0);
+    for strip in [1, 3, 0] {
+        rig.cc(JAM_FADER_TOUCH1 + strip, 127);
+        rig.cc(JAM_FADER_TOUCH1 + strip, 0);
+    }
     rig.cc(JAM_SELECT, 0);
     rig.advance(30);
     assert_eq!(
         rig.host_commands(),
-        [cmd_text(Cmd::HostPageCellAssign { cell: 0, epoch: 1, slot: 0 }), cmd_text(Cmd::HostPageCellAssign { cell: 2, epoch: 1, slot: 2 })]
+        [cmd_text(Cmd::HostPageCellAssign { cell: 6, epoch: 1, slot: 1 }), cmd_text(Cmd::HostPageCellAssign { cell: 8, epoch: 1, slot: 3 })]
     );
     let notifications = rig.app.take_notifications();
-    assert!(notifications.contains("Remote 1: Level") && notifications.contains("Remote 3: Mute"), "{notifications}");
+    assert!(notifications.contains("Remote 2: Wave") && notifications.contains("Remote 4: Tune"), "{notifications}");
     // Still the surface (Select alone did nothing else)
     assert!(jam_surface::is_active(rig.ctx()));
 
@@ -409,8 +387,9 @@ const JAM_PAD_MODE: u8 = 32;
 const JAM_SCENE1: u8 = 80;
 const JAM_LEFT: u8 = 92;
 
+/// The show of the full surface on the host: the Grid layout, 6 rows of 6 cells.
 fn show(on: bool) -> String {
-    cmd_text(Cmd::HostPageShow { columns: 8, rows: 6, encoders: 8, rows_per_set: 1, layout: HostPageLayout::Default, value: on })
+    cmd_text(Cmd::HostPageShow { columns: 6, rows: 6, encoders: 6, rows_per_set: 1, layout: HostPageLayout::Grid, value: on })
 }
 
 /// The show of the host page strips: the Grid layout, one row of 6 cells.
@@ -972,10 +951,10 @@ fn zynthian_grid_mode_pad_cells_send_both_edges_on_the_full_surface() {
     rig.app.update_model(&zyn_report(0, 1));
     rig.advance(60);
     rig.host_commands();
-    // The pad cell at row 1, column 0 (a momentary pad: press and release)
+    // The pad cell at row 1, column 0 (a momentary pad: press and release), on pad column 2
     rig.app.update_model("hostpage/cell/6/kind 3\n");
     rig.advance(30);
-    let note = 36 + (7 - 2) * 8;
+    let note = 36 + (7 - 2) * 8 + 1;
     rig.app.on_midi_event(J_IN, &[0x90, note, 127]);
     rig.advance(30);
     rig.app.on_midi_event(J_IN, &[0x90, note, 0]);

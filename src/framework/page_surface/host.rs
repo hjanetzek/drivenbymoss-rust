@@ -58,7 +58,13 @@ impl HostSource {
     /// one row of 6 cells on 6 encoders (the JAM's host page strips, the Mk2's host grid): the
     /// host reports rows of 6 cells with one control set per row.
     pub fn grid() -> Self {
-        Self::with_shape([GRID_COLUMNS, 1, GRID_COLUMNS, 1], HostPageLayout::Grid)
+        Self::grid_rows(1)
+    }
+
+    /// A source in the host's Grid layout for a surface which shows `rows` rows of 6 cells and
+    /// turns the active one on 6 encoders (the JAM's full surface: 6 rows, `6/6/6/1/grid`).
+    pub fn grid_rows(rows: usize) -> Self {
+        Self::with_shape([GRID_COLUMNS, rows, GRID_COLUMNS, 1], HostPageLayout::Grid)
     }
 
     fn with_shape(shape: [usize; 4], layout: HostPageLayout) -> Self {

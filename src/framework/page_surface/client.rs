@@ -280,12 +280,15 @@ const ANCHOR_TIMEOUT: Duration = Duration::from_millis(300);
 struct Entry {
     source: Box<dyn PageSource>,
     model: PageModel,
+    /// The mapping of the source if it has one of its own (else the client's).
+    mapping: Option<SurfaceMapping>,
 }
 
 /// The surface side of a controller, shared by its view and its mode.
 pub struct SurfaceClient {
     entries: Vec<Entry>,
     current: usize,
+    /// The mapping of the sources without one of their own.
     mapping: SurfaceMapping,
     /// True while the controller shows the current source.
     shown: bool,
@@ -301,7 +304,7 @@ impl SurfaceClient {
     /// A client with its sources (the first is the current one).
     pub fn new(mapping: SurfaceMapping, sources: Vec<Box<dyn PageSource>>) -> Self {
         let anchors = vec![None; mapping.encoders.len()];
-        let entries = sources.into_iter().map(|source| Entry { source, model: PageModel::default() }).collect();
+        let entries = sources.into_iter().map(|source| Entry { source, model: PageModel::default(), mapping: None }).collect();
         SurfaceClient { entries, current: 0, mapping, shown: false, anchors, empty: PageModel::default() }
     }
 
@@ -313,6 +316,23 @@ impl SurfaceClient {
 
     pub fn shared(mapping: SurfaceMapping, sources: Vec<Box<dyn PageSource>>) -> SharedClient {
         Rc::new(RefCell::new(Self::new(mapping, sources)))
+    }
+
+    /// Give a source a mapping of its own (e.g. the JAM's full surface: the host's Grid layout
+    /// in columns 2-7, the Electra's pages in the client's mapping): the grid and the encoders
+    /// follow the current source.
+    pub fn with_source_mapping(mut self, index: usize, mapping: SurfaceMapping) -> Self {
+        if let Some(entry) = self.entries.get_mut(index) {
+            entry.mapping = Some(mapping);
+        }
+        if index == self.current {
+            self.reset_anchors();
+        }
+        self
+    }
+
+    pub fn into_shared(self) -> SharedClient {
+        Rc::new(RefCell::new(self))
     }
 
     /// The state of the current source.
@@ -334,8 +354,9 @@ impl SurfaceClient {
         self.entries.get(self.current).map_or(&self.empty, |e| &e.model)
     }
 
+    /// The mapping of the current source.
     pub fn mapping(&self) -> &SurfaceMapping {
-        &self.mapping
+        self.entries.get(self.current).and_then(|e| e.mapping.as_ref()).unwrap_or(&self.mapping)
     }
 
     // Sources
@@ -434,13 +455,13 @@ impl SurfaceClient {
 
     /// The first page of the page list (a window of its length around the current page).
     pub fn page_offset(&self) -> usize {
-        let count = self.mapping.page_list_len();
+        let count = self.mapping().page_list_len();
         self.model().page.checked_div(count).map_or(0, |window| window * count)
     }
 
     /// A pad of the grid: press (velocity > 0) or release.
     pub fn on_pad(&mut self, x: usize, y: usize, pressed: bool) {
-        match self.mapping.pad_function(x, y) {
+        match self.mapping().pad_function(x, y) {
             PadFunction::None => {}
             PadFunction::Cell { row, column } => {
                 if let Some(id) = self.model().slot_id(row, column) {
@@ -518,7 +539,7 @@ impl SurfaceClient {
 
     /// The function of an encoder for the current model.
     fn encoder_function(&self, index: usize) -> Option<EncoderFunction> {
-        self.mapping.encoders.get(index).map(|f| f.resolve(self.model()))
+        self.mapping().encoders.get(index).map(|f| f.resolve(self.model()))
     }
 
     /// The column of the active row which an encoder turns, `None` if it turns no cell.
@@ -556,7 +577,7 @@ impl SurfaceClient {
         }
         if let Some(EncoderFunction::RowSlot(column)) = self.encoder_function(index) {
             if let Some(id) = self.row_slot(column) {
-                if self.mapping.touch_encoders && self.model().slot(id).is_some_and(|s| s.kind.is_turnable() && s.enabled) {
+                if self.mapping().touch_encoders && self.model().slot(id).is_some_and(|s| s.kind.is_turnable() && s.enabled) {
                     self.send(Input::SlotTouch { id, on: touched });
                 }
             }
@@ -568,7 +589,7 @@ impl SurfaceClient {
         let Some(function) = self.encoder_function(index) else {
             return;
         };
-        let delta = match self.mapping.encoder_kind {
+        let delta = match self.mapping().encoder_kind {
             EncoderKind::Relative(encoding) => ValueChanger::new(encoding, 128, 1).decode(value),
             EncoderKind::Absolute => {
                 let anchor = self.anchors[index].filter(|(_, time)| now.saturating_duration_since(*time) < ANCHOR_TIMEOUT);
@@ -582,7 +603,7 @@ impl SurfaceClient {
         if delta == 0 {
             return;
         }
-        let unit = self.mapping.encoder_kind.unit();
+        let unit = self.mapping().encoder_kind.unit();
         match function {
             EncoderFunction::RowSlot(column) => {
                 if let Some(id) = self.row_slot(column) {
@@ -603,7 +624,7 @@ impl SurfaceClient {
 
     /// The main encoder (relative): `selected.turn`.
     pub fn on_main_encoder(&mut self, value: i32, fine: bool) {
-        let encoding = self.mapping.main_encoder.unwrap_or(RelativeEncoding::TwosComplement);
+        let encoding = self.mapping().main_encoder.unwrap_or(RelativeEncoding::TwosComplement);
         let delta = ValueChanger::new(encoding, 128, 1).decode(value);
         if delta != 0 && self.model().selected_slot.is_some() {
             self.send(Input::SelectedTurn { delta, fine, unit: TurnUnit::Detent });
@@ -640,8 +661,11 @@ impl SurfaceClient {
         }
     }
 
+    /// Forget the anchors (sized for the current mapping's encoders).
     fn reset_anchors(&mut self) {
-        self.anchors.fill(None);
+        let count = self.mapping().encoders.len();
+        self.anchors.clear();
+        self.anchors.resize(count, None);
     }
 }
 

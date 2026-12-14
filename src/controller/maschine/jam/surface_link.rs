@@ -13,14 +13,19 @@
 //!   come back.
 //! - **Grid row 1:** the page list (6 pads, the window of the current page), its last two pads the
 //!   previous / next page.
-//! - **Grid rows 2-7:** the cells, left-aligned, up to 8 columns (the Electra's pages are 6 wide);
-//!   in their colors; a press selects a knob cell (and its row) or presses a pad cell; the
-//!   selected cell blinks white. With control sets the cells outside the active one are dimmer.
+//! - **Grid rows 2-7:** the cells in their colors; a press selects a knob cell (and its row) or
+//!   presses a pad cell; the selected cell blinks white. With control sets the cells outside the
+//!   active one are dimmer. The Electra: left-aligned, up to 8 columns (its pages are 6 wide).
+//!   The host: its **Grid layout** (6 × 6, one control set per row, `HostPageShow 6/6/6/1/grid`,
+//!   as zynthian's Grid screen) in pad columns 2-7, columns 1 and 8 off ([`host_mapping`]: the
+//!   client switches the mapping with the source).
 //! - **Grid row 8:** the sections of the source (the host's processors).
-//! - **Strips 1-8:** the cells of the active row; with a 6-wide page strip 7 is the selected cell
-//!   (fine) and strip 8 the first extra. A swipe turns by the distance (relative, no jumps); with
-//!   Shift in fine steps.
-//! - **Main encoder:** the selected cell (`selected.turn`), with Shift fine; its push resets it.
+//! - **Strips:** the cells of the active row. The Electra: strips 1-8, with a 6-wide page strip 7
+//!   the selected cell (fine) and strip 8 the first extra. The host: strips 2-7, 1 and 8 off. A
+//!   swipe turns by the distance (relative, no jumps); with Shift in fine steps.
+//! - **Main encoder:** the Electra: the selected cell (`selected.turn`); the host: the previous /
+//!   next row, at the ends of a page the page (as on the host page strips). With Shift the
+//!   selected cell, fine; its push resets the selected cell.
 //! - **PAGE LEFT/RIGHT:** the previous / next page, **up / down:** the previous / next row,
 //!   **left / right:** the previous / next control set (with sets), else the previous / next
 //!   value of the selected cell (an envelope's handle).
@@ -35,8 +40,8 @@
 //! page's last row / the next page), as PAGE LEFT/RIGHT do; Select + PAGE LEFT/RIGHT the row
 //! within the page, Select + a strip touch assigns the cell to a remote slot. Select + CONTROL
 //! opens the full surface with the host source first (then the next sources, then off); leaving
-//! it returns to the strips. [`sync`] keeps one `Shown` on: the strips' (Grid) or the full
-//! surface's (Default).
+//! it returns to the strips. [`sync`] keeps one `Shown` on: the strips' (`6/1/6/1/grid`) or the
+//! full surface's (`6/6/6/1/grid`).
 
 use std::rc::Rc;
 
@@ -75,16 +80,34 @@ pub struct JamSurface {
 /// The index of the host source (see [`sources`]).
 pub const HOST_SOURCE: usize = 1;
 
-/// The mapping of the JAM: the grid, its 8 touch strips and the encoder.
+/// The mapping of the full surface with the surface link (the Electra's pages, 6 wide): the
+/// grid (cells left-aligned in up to 8 columns), its 8 touch strips (with a 6-wide page strip 7
+/// the selected cell, fine, and strip 8 the first extra) and the encoder.
 pub fn mapping() -> SurfaceMapping {
     let mut encoders: Vec<EncoderFunction> = (0..6).map(EncoderFunction::RowSlot).collect();
     encoders.push(EncoderFunction::RowSlotOrSelected { column: 6, fine: true });
     encoders.push(EncoderFunction::RowSlotOrExtra { column: 7, index: 0 });
+    full_surface_mapping(0, 8, encoders)
+}
+
+/// The mapping of the full surface with the host source (the host's Grid layout, 6 × 6, as
+/// zynthian's Grid screen): the cells in pad columns 2-7 (aligned with the strips), pad columns
+/// 1 and 8 of their rows off; strips 2-7 the active row's 6 cells, strips 1 and 8 off.
+pub fn host_mapping() -> SurfaceMapping {
+    let mut encoders = vec![EncoderFunction::None];
+    encoders.extend((0..GRID_COLUMNS).map(EncoderFunction::RowSlot));
+    encoders.push(EncoderFunction::None);
+    full_surface_mapping(1, GRID_COLUMNS, encoders)
+}
+
+/// The full surface: the page list and the previous / next page in grid row 1, `columns` cell
+/// columns from pad column `x` in rows 2-7, the sections in row 8; the strips and the encoder.
+fn full_surface_mapping(x: usize, columns: usize, encoders: Vec<EncoderFunction>) -> SurfaceMapping {
     let mut mapping = SurfaceMapping::new(8, 8)
         .page_list_row_at(0, 0, 6)
         .pad(6, 0, PadFunction::PagePrev)
         .pad(7, 0, PadFunction::PageNext)
-        .cells_at(0, 1, 8, 6)
+        .cells_at(x, 1, columns, 6)
         .section_list_row_at(0, 7, 8)
         .encoders(EncoderKind::Absolute, encoders)
         .main_encoder(RelativeEncoding::TwosComplement);
@@ -118,18 +141,22 @@ pub fn strips_mapping() -> SurfaceMapping {
     mapping
 }
 
-/// The sources of the JAM, in the order of Select + CONTROL: the surface link (the Electra One),
-/// the host's pages.
-fn sources(mapping: &SurfaceMapping) -> Vec<Box<dyn PageSource>> {
-    vec![Box::new(LinkSource::new(DEFAULT_LINK, mapping.capabilities())), Box::new(HostSource::new(mapping.capabilities()))]
+/// The rows of the host's Grid layout which the full surface shows (grid rows 2-7).
+const HOST_ROWS: usize = 6;
+
+/// The client of the full surface: its sources in the order of Select + CONTROL, the surface
+/// link (the Electra One) in [`mapping`], the host's pages in the Grid layout
+/// (`HostPageShow 6/6/6/1/grid`) in a mapping of their own ([`host_mapping`]).
+fn full_surface_client() -> SharedClient {
+    let mapping = mapping();
+    let sources: Vec<Box<dyn PageSource>> = vec![Box::new(LinkSource::new(DEFAULT_LINK, mapping.capabilities())), Box::new(HostSource::grid_rows(HOST_ROWS))];
+    SurfaceClient::new(mapping, sources).with_source_mapping(HOST_SOURCE, host_mapping()).into_shared()
 }
 
 impl JamSurface {
     pub fn new() -> Self {
-        let mapping = mapping();
-        let sources = sources(&mapping);
         let strips = SurfaceClient::shared(strips_mapping(), vec![Box::new(HostSource::grid())]);
-        JamSurface { client: SurfaceClient::shared(mapping, sources), strips, active: false, previous: None, pending_text: None, start: 0 }
+        JamSurface { client: full_surface_client(), strips, active: false, previous: None, pending_text: None, start: 0 }
     }
 }
 
@@ -150,6 +177,11 @@ fn surface_mut(ctx: &mut Ctx) -> &mut JamSurface {
 /// True while the JAM is the surface.
 pub fn is_active(ctx: &Ctx) -> bool {
     surface(ctx).active
+}
+
+/// True while the full surface shows the host source (its Grid layout, [`host_mapping`]).
+pub fn shows_host(ctx: &Ctx) -> bool {
+    is_active(ctx) && surface(ctx).client.borrow().current_source() == HOST_SOURCE
 }
 
 /// True while the host page strips are active (and not the full surface).
@@ -250,7 +282,7 @@ pub fn show_first_remote_page(ctx: &mut Ctx) -> bool {
 }
 
 /// Switch the surface on, with the first available source (or the current one without any: it
-/// shows "no provider"); from the host page strips with the host source (in its Default layout).
+/// shows "no provider"); from the host page strips with the host source.
 pub fn enter(ctx: &mut Ctx) {
     if is_active(ctx) {
         return;
@@ -484,7 +516,8 @@ impl<C: TriggerCommand> TriggerCommand for SurfaceOr<C> {
     }
 }
 
-/// The main encoder: the selected slot on the surface; on the host page strips a plain turn steps
+/// The main encoder: on the surface the selected slot (with Shift fine), with the host source a
+/// plain turn steps the rows as on the strips; on the host page strips a plain turn steps
 /// the rows (at the ends of a page the page, as PAGE LEFT/RIGHT); otherwise (and with Shift,
 /// Select or a temporary encoder mode, e.g. Perform held) the encoder modes.
 pub struct SurfaceOrEncoder<C: ContinuousCommand> {
@@ -510,6 +543,12 @@ impl<C: ContinuousCommand> ContinuousCommand for SurfaceOrEncoder<C> {
         }
         let fine = ctx.surface.is_shift_pressed();
         let client = surface(ctx).client.clone();
+        // The host source (the Grid layout): a plain turn steps the rows as on the strips
+        if !fine && shows_host(ctx) {
+            let delta = ctx.model.value_changer().decode(value);
+            client.borrow_mut().step_set_or_page(delta.signum());
+            return;
+        }
         client.borrow_mut().on_main_encoder(value, fine);
         if fine {
             ctx.surface.set_trigger_consumed(ButtonId::Shift);

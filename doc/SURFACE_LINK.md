@@ -137,6 +137,10 @@ SurfaceMapping::new(8, 8)                             // the JAM's
     .main_encoder(RelativeEncoding::TwosComplement)
 ```
 
+A source can have a mapping of its own (`SurfaceClient::with_source_mapping`): the grid and the
+encoders follow the current source. The JAM gives the host's pages theirs (the Grid layout in
+pad columns 2-7, strips 2-7; HOST_PAGE_PLAN.md §5); the Electra's keep the one above.
+
 Plus, optionally, `touch_encoders` and `ui_colors`: palette indices for the row selectors,
 pages, navigation, selection and the "no provider" cross. Without them, the closest palette
 color of a default RGB color is used, which is too dark on fixed palettes.
@@ -357,18 +361,19 @@ one source it switches the surface on and off), on every host.
   Select + CONTROL starts with the host source (then the Electra, then off); off returns to the
   strips, and CONTROL from the surface goes to the strips too (the last of CONTROL's modes).
 
-**Mapping** (one layout for all sources, HOST_PAGE_PLAN.md §5):
+**Mapping** (the Electra's pages; the host's pages in their Grid layout differ in the cells, the
+strips and the main encoder, HOST_PAGE_PLAN.md §5):
 
 | JAM | Surface |
 | --- | --- |
 | Grid row 1, pads 1-6 | the page list (the window of 6 pages around the current one), the current one orange |
 | Grid row 1, pads 7-8 | previous / next page |
-| Grid rows 2-7 | the cells, left-aligned: 6 columns for the Electra (columns 7-8 dark), up to 8 for the host; in the hue of their colors at full level; covered and hidden cells dim; outside the active control set (with sets) medium; a press selects a knob cell (and its row) or presses a pad cell; the selected cell is pale and blinks white |
+| Grid rows 2-7 | the cells, left-aligned: 6 columns for the Electra (columns 7-8 dark); the host's 6 × 6 in columns 2-7; in the hue of their colors at full level; covered and hidden cells dim; outside the active control set (with sets) medium; a press selects a knob cell (and its row) or presses a pad cell; the selected cell is pale and blinks white |
 | Grid row 8 | the sections of the source (the host's), the active one full |
-| Strips 1-6 (1-8 with an 8-wide page) | the cells of the active row; the LEDs show their values in the cell colors. A swipe turns by its distance (no jumps), with Shift in single steps; the strip touch is the slot touch |
+| Strips 1-6 (1-8 with an 8-wide page; the host: 2-7) | the cells of the active row; the LEDs show their values in the cell colors. A swipe turns by its distance (no jumps), with Shift in single steps; the strip touch is the slot touch |
 | Strip 7 (6-wide page) | the selected slot, always fine |
 | Strip 8 (6-wide page) | the first extra of the provider (the Electra has none) |
-| Main encoder | `selected.turn`, Shift for fine; its push: `selected.reset` |
+| Main encoder | `selected.turn`, Shift for fine (the host: the previous / next row, Shift the selected cell, fine); its push: `selected.reset` |
 | PAGE LEFT / RIGHT | previous / next page |
 | Up / down | previous / next row (there is no row-selector column) |
 | Left / right | previous / next control set (with sets), else the previous / next value of the selected slot (an envelope's handle) |

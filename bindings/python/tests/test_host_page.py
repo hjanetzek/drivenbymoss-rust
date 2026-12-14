@@ -197,53 +197,65 @@ class EndToEndTest(unittest.TestCase):
     def test_shared_selection(self):
         pages = self.daw.host_pages
         self.bridge.commands.log.clear()
-        # Select + CONTROL: no Electra, so the host's pages
+        # Select + CONTROL: no Electra, so the host's pages in the Grid layout, 6 rows of 6 cells
         for control, value in ((50, 127), (39, 127), (39, 0), (50, 0)):
             self.cc(control, value)
         self.bridge.advance(200)
         self.assertIn("Surface: Host", self.bridge.notifications)
-        self.assertEqual(self.host_commands(), [("show/8/6/8/1/default", 1)])
-        # The screen's page 0 (Mixer) is the active set: its cells at the full level, Osc 1's a
-        # level lower (NI's palette: the levels of a hue are consecutive); the selected cell
-        # (Level) pale
-        mixer, osc = self.led(1, 1), self.led(6, 1)
-        self.assertEqual(self.led(0, 1), mixer + 1, "the selected cell")
+        self.assertEqual(self.host_commands(), [("show/6/6/6/1/grid", 1)])
+        # The Chain page (one row: Level, Balance, Mute, Solo) in pad columns 2-7; the selected
+        # cell (Level) pale (NI's palette: the levels of a hue are consecutive); columns 1 and 8 off
+        balance = self.led(2, 1)
+        self.assertEqual(self.led(1, 1), balance + 1, "the selected cell")
+        self.assertEqual((self.led(0, 1) or 0, self.led(7, 1) or 0), (0, 0))
 
-        # A press on Transpose (cell 5): the host's screen selects Osc 1 and its controller; the
-        # JAM shows what the host reports
-        self.pad(5, 1)
+        # The main encoder: the next row is Helm's first page (its first row: Osc 1's Wave
+        # selected, the other rows a level lower)
+        self.cc(57, 1)
         self.bridge.advance(100)
-        self.assertEqual((pages.screen.page, pages.screen.slot), (1, 1))
-        self.assertEqual((self.led(1, 1), self.led(6, 1)), (mixer - 1, osc + 1), "the highlight moved to Osc 1")
-        self.assertEqual(self.led(5, 1), osc + 2, "Transpose is the selected cell")
+        self.assertEqual(self.host_commands(), [("page/first", 1)])
+        self.assertEqual((pages.screen.page, pages.screen.slot), (1, 0))
+        osc = self.led(2, 1)
+        self.assertEqual((self.led(1, 1), self.led(2, 2)), (osc + 1, osc - 1))
+
+        # A press on cell 8 (row 1, column 2: pad 4 of grid row 3): the host's screen selects its
+        # controller; the JAM shows what the host reports
+        self.pad(3, 2)
+        self.bridge.advance(100)
+        self.assertEqual([(c.split("/")[:3], v) for c, v in self.host_commands()], [(["cell", "8", "press"], 1), (["cell", "8", "press"], 0)])
+        self.assertEqual((pages.screen.page, pages.screen.slot), (3, 0))
+        self.assertEqual((self.led(3, 2), self.led(2, 2), self.led(2, 1)), (osc + 1, osc, osc - 1), "row 1 active, Cutoff selected")
 
         # The screen changes the selection (zynthian's own encoders): the JAM follows
-        pages.select_on_screen(2)
+        pages.select_on_screen(1)
         self.bridge.advance(100)
-        self.assertEqual(self.led(6, 1), osc, "Osc 1 no longer active")
-        self.assertEqual((self.led(1, 2), self.led(5, 2)), (osc + 1, osc), "Osc 2 (row 2, left) active, Filter not")
+        self.assertEqual((self.led(1, 1), self.led(2, 1), self.led(2, 2)), (osc + 1, osc, osc - 1))
 
-        # Strip 1 (row 2: Osc 2's Wave) by its travel; the main encoder turns the selected cell
-        wave = pages.pages()[2][1].controls[0]
-        self.cc(20, 127)
-        for position in (30, 50, 70, 90):
-            self.cc(8, position)
-            self.bridge.advance(30)
-        self.cc(20, 0)
+        # Strip 2 (column 0 of the active row: Osc 1's Wave) by its travel; strips 1 and 8 nothing
+        wave = pages.pages()[1][1].controls[0]
+        self.assertEqual(wave.text, "Saw")
+        for touch, fader in ((21, 9), (20, 8), (27, 15)):
+            self.cc(touch, 127)
+            for position in (30, 50, 70, 90):
+                self.cc(fader, position)
+                self.bridge.advance(30)
+            self.cc(touch, 0)
         self.bridge.advance(100)
-        self.assertEqual(wave.text, "Noise", wave.text)
+        self.assertEqual(wave.text, "Square", "up by the travel")
+        commands = self.host_commands()
+        self.assertEqual({c.split("/")[1] for c, _ in commands if c.startswith("cell/")}, {"0"}, commands)
+
+        # The main encoder back: the Chain's last row
         self.cc(57, 127)
         self.bridge.advance(100)
-        self.assertEqual(wave.text, "Square")
-        commands = self.host_commands()
-        self.assertIn(("cell/8/touch/1", 1), commands)
-        self.assertTrue(any(c.startswith("cell/8/turn/detent/normal/") and v == -1 for c, v in commands), commands)
+        self.assertEqual(self.host_commands(), [("page/last", 0)])
+        self.assertEqual(pages.screen.page, 0)
 
-        # The next page (PAGE RIGHT): the second window
+        # The next page (PAGE RIGHT): Helm 1 again
         self.cc(93, 127)
         self.cc(93, 0)
         self.bridge.advance(100)
-        self.assertEqual(pages.screen.page, 12)
+        self.assertEqual(pages.screen.page, 1)
         self.assertEqual(self.bridge.core_errors(), [])
 
     def test_host_page_strips_in_the_grid_layout(self):
