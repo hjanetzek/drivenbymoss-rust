@@ -255,7 +255,11 @@ pub fn install_shift_tap(ctx: &mut Ctx) {
             if has_closed {
                 return;
             }
-            let is_tap = ctx.host.now().duration_since(time) < SHIFT_TAP_TIME && ctx.surface.button_press_count() == count;
+            // Shift consumed by a combination (e.g. Shift + an encoder turn, which counts no
+            // button press) is no tap either: the release closes the Shift view
+            let is_tap = ctx.host.now().duration_since(time) < SHIFT_TAP_TIME
+                && ctx.surface.button_press_count() == count
+                && !ctx.surface.is_trigger_consumed(ButtonId::Shift);
             let is_active = ctx.views.is_active(Views::Shift);
             if !is_tap {
                 if is_active {

@@ -295,6 +295,8 @@ fn shows_the_host_page_and_sends_the_input() {
     rig.app.on_midi_event(J_IN, &SHIFT_UP);
     rig.advance(30);
     assert_eq!(rig.host_commands(), [cmd_text(Cmd::HostPageCellTurn { cell: 0, epoch: 2, unit: TurnUnit::Detent, resolution: Resolution::Fine, delta: 1 })]);
+    // A short Shift used with the encoder is no tap: no Shift view after the release
+    assert!(!rig.ctx().views.is_active(Views::Shift));
 
     // Select + CONTROL again: no further source, off; the host is told
     rig.select_control();
