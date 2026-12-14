@@ -206,12 +206,12 @@ impl LineWriter for AssignmentDisplayWriter {
     fn write_line(&mut self, output: &MidiOutput, _row: usize, text: &str, _previous_text: Option<&str>) {
         // Sets the assignment (mode) string. Must only contain 2 upper case letters
         let chars: Vec<char> = text.chars().collect();
-        for i in 0..2 {
+        for (i, sent) in self.assignment_buffer.iter_mut().enumerate().take(2) {
             let c = chars.get(i).copied().unwrap_or(' ') as i32;
-            if self.assignment_buffer[i] != c {
+            if *sent != c {
                 let value = if c >= 0x40 { c - 0x40 } else { c };
                 output.send_cc(0x4B - i as i32, value);
-                self.assignment_buffer[i] = c;
+                *sent = c;
             }
         }
     }

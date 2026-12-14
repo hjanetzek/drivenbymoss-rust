@@ -331,14 +331,14 @@ impl DeviceLayerMode {
     /// Former `updateMenuItems`.
     fn update_menu_items(&mut self, ctx: &Ctx, selected_menu: i32) {
         if push::is_mute_state(ctx, ctx.surface.is_long_pressed(ButtonId::Mute)) {
-            for i in 0..8 {
+            for (i, item) in self.menu.iter_mut().enumerate().take(8) {
                 let layer = cursor_layer(&ctx.model, i);
-                self.menu[i] = (if layer.does_exist() { "Mute" } else { "" }.to_string(), layer.is_mute());
+                *item = (if layer.does_exist() { "Mute" } else { "" }.to_string(), layer.is_mute());
             }
         } else if push::is_solo_state(ctx, ctx.surface.is_long_pressed(ButtonId::Solo)) {
-            for i in 0..8 {
+            for (i, item) in self.menu.iter_mut().enumerate().take(8) {
                 let layer = cursor_layer(&ctx.model, i);
-                self.menu[i] = (if layer.does_exist() { "Solo" } else { "" }.to_string(), layer.is_solo());
+                *item = (if layer.does_exist() { "Solo" } else { "" }.to_string(), layer.is_solo());
             }
         } else {
             self.update_layer_menu(ctx, selected_menu);

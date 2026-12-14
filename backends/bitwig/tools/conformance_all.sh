@@ -59,7 +59,7 @@ bitwig_pid=""
 # The user's state: the preferences and the DrivenByMoss settings (unsaved projects are not kept,
 # Bitwig on this computer is only for development and tests)
 cp -p "$BITWIG_HOME/prefs/$VERSION.prefs" "$backup/"
-cp -rp "$HOME/.config/DrivenByMoss-Bitwig" "$backup/config" 2>/dev/null || true
+cp -Rp "$HOME/.config/DrivenByMoss-Bitwig" "$backup/config" 2>/dev/null || true
 
 stop_bitwig() {
     [[ -n "$bitwig_pid" ]] || return 0

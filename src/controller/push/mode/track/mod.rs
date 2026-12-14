@@ -542,27 +542,27 @@ impl AbstractTrackMode {
     pub fn update_stop_menu(&mut self, ctx: &Ctx) {
         let tb = ctx.model.current_track_bank();
         let label = if ctx.surface.is_shift_pressed() { "Return to Arr." } else { "Stop Clip" };
-        for i in 0..8 {
+        for (i, item) in self.menu.iter_mut().enumerate().take(8) {
             let t = tb.item(i);
-            self.menu[i] = (if t.does_exist() { label.to_string() } else { String::new() }, t.is_playing());
+            *item = (if t.does_exist() { label.to_string() } else { String::new() }, t.is_playing());
         }
     }
 
     /// Former `updateMuteMenu`.
     pub fn update_mute_menu(&mut self, ctx: &Ctx) {
         let tb = ctx.model.current_track_bank();
-        for i in 0..8 {
+        for (i, item) in self.menu.iter_mut().enumerate().take(8) {
             let t = tb.item(i);
-            self.menu[i] = (if t.does_exist() { "Mute".to_string() } else { String::new() }, t.is_mute());
+            *item = (if t.does_exist() { "Mute".to_string() } else { String::new() }, t.is_mute());
         }
     }
 
     /// Former `updateSoloMenu`.
     pub fn update_solo_menu(&mut self, ctx: &Ctx) {
         let tb = ctx.model.current_track_bank();
-        for i in 0..8 {
+        for (i, item) in self.menu.iter_mut().enumerate().take(8) {
             let t = tb.item(i);
-            self.menu[i] = (if t.does_exist() { "Solo".to_string() } else { String::new() }, t.is_solo());
+            *item = (if t.does_exist() { "Solo".to_string() } else { String::new() }, t.is_solo());
         }
     }
 
