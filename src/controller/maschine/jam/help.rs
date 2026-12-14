@@ -349,13 +349,14 @@ crate::help! {
         PageRight => |ctx| format!("The next {} parameter page", if is_project_mode(ctx) { "project" } else { "track" }),
     }
     mode HostStrips {
-        strips => "The active row of the host's page (Select + touch: assign)" long STRIPS_SURFACE_LONG,
+        strips => "Strips 2-7: the 6 cells of the host's active row (Select + touch: assign); 1 and 8: nothing" long HOST_STRIPS_LONG,
         Shift + PageLeft => |ctx| format!("Metronome: turn it {}", on_off(!ctx.model.transport().is_metronome_on())),
         Shift + PageRight => |ctx| format!("Loop: turn it {}", on_off(!ctx.model.transport().is_loop())),
-        Select + PageLeft => "Host page strips: the previous row",
-        Select + PageRight => "Host page strips: the next row",
-        PageLeft => "Host page strips: the previous control set / page",
-        PageRight => "Host page strips: the next control set / page",
+        Select + PageLeft => "Host page strips: the previous row of the page",
+        Select + PageRight => "Host page strips: the next row of the page",
+        PageLeft => "Host page strips: the previous row (at the first: the previous page's last row)",
+        PageRight => "Host page strips: the next row (at the last: the next page)",
+        MasterKnob => |ctx| surface_link::strips_take_the_encoder(ctx).then_some("Turn: the previous / next row of the host's page; at its first / last row the previous / next page"),
     }
     mode SurfaceLink {
         strips => "The cells of the page surface's active row" long STRIPS_SURFACE_LONG,
@@ -410,6 +411,7 @@ const BROWSER_LONG: &str = "Columns 1-6: the first 6 filter columns of the brows
 const ACCENT_LONG: &str = "While Lock is held: the 16 pads at the bottom right set the velocity of the fixed accent. A short press of Lock switches the fixed accent on/off.";
 const SURFACE_LONG: &str = "The page surface (Select + CONTROL): row 1 the page list, its last two pads the previous / next page; rows 2-7 the cells of the page (a knob cell selects its row for the strips, a pad cell is pressed); row 8 the sections of the source.\nPAGE LEFT/RIGHT: the page, up / down: the row, left / right: the control set or the value of the selected cell. Without a source the grid shows a red cross.";
 const SNAPSHOTS_LONG: &str = "The host's snapshots (Select + SONG; again or another view button: back): the pads are the slots 1-64 from the top left.\nPad: load it (green: the active one). Shift + pad: store the current state into the slot (overwrite a stored one; a host with a list: a new one at the red pad). Clear + pad: remove it (no confirmation).\nThe host keeps the numbers, names, colours and the files.";
+const HOST_STRIPS_LONG: &str = "The host's pages in its Grid layout (rows of 6 cells, one control set a row): strips 2-7 are the cells of the active row, strips 1 and 8 are off.\nSwipe a strip: the value (relative, no jumps); Shift: fine. Select + touch a strip: assign its cell to that remote slot of the host.\nThe encoder and PAGE LEFT/RIGHT: the previous / next row, across the pages (Select + PAGE: within the page). Shift / Select + encoder, and the encoder with Tempo, Swing, Perform, ... held: the encoder modes.";
 const STRIPS_SURFACE_LONG: &str = "Swipe a strip: the value (relative, no jumps); Shift: fine. Select + touch a strip: assign the cell to that remote slot of the host.";
 
 // ------------------------------------------------------------------------------------------
@@ -451,8 +453,8 @@ pub fn control_button(ctx: &Ctx, current: Modes) -> Option<Help> {
     let host = surface_link::has_host_pages(ctx);
     let long = if host {
         lines(&[
-            "Control: the strips switch between the device parameters and the host's pages (the host page strips).",
-            "Page Left/Right: the parameter pages; on the host page strips the control set (Select: the row).",
+            "Control: the strips switch between the device parameters and the host's pages (the host page strips: the Grid layout, strips 2-7 the active row).",
+            "Page Left/Right: the parameter pages; on the host page strips and with the encoder the row, across the pages (Select + Page: within the page).",
             "Shift + Control: the host page strips on the first remote control page.",
             "Select + Control: the page surface on / to the next source / off.",
         ])

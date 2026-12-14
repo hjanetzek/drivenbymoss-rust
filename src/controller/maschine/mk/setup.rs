@@ -26,6 +26,7 @@ use super::definition::MaschineDefinition;
 use super::mode::browse::BrowseMode;
 use super::mode::drum_configuration::DrumConfigurationMode;
 use super::mode::edit_note::EditNoteMode;
+use super::mode::host_grid;
 use super::mode::note_repeat::NoteRepeatMode;
 use super::mode::parameters_mode::MaschineParametersMode;
 use super::mode::play_configuration::PlayConfigurationMode;
@@ -226,6 +227,11 @@ impl ControllerSetup for MaschineSetup {
         }
         ctx.dispatch_setting_changes_to_views(&changed);
 
+        // The host's pages on the Mk2's parameters (not in the Java version)
+        if let Some(client) = ext(ctx).host_grid.clone() {
+            host_grid::sync(ctx, &client);
+        }
+
         // Browser observer (former activateBrowserObserver (Modes.BROWSER))
         let browser_active = ctx.model.browser().is_some_and(|browser| browser.is_active());
         if browser_active != self.browser_active {
@@ -390,7 +396,11 @@ pub fn create_modes(ctx: &mut Ctx, maschine: Maschine) {
     let mode = EditNoteMode::new(ctx);
     ctx.register_mode(Modes::Note, mode);
 
-    let mode = MaschineParametersMode::new(ctx, has_display);
+    // The Mk2's parameters drive the host's pages in its Grid layout while the host has them
+    // (not in the Java version)
+    let host_grid = (maschine == Maschine::Mk2).then(host_grid::client);
+    ext_mut(ctx).host_grid = host_grid.clone();
+    let mode = MaschineParametersMode::new(ctx, has_display, host_grid);
     ctx.register_mode(Modes::DeviceParams, mode);
     if has_display {
         let mode = MaschineUserMode::new(ctx);

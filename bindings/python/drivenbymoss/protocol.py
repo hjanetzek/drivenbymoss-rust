@@ -21,7 +21,7 @@ from typing import NamedTuple
 
 VERSION_MAJOR = 1
 VERSION_MINOR = 0
-HASH = 0xf8748b86fdcf4eae
+HASH = 0x280b01ec006dae8e
 HEADER_SIZE = 8
 RECORD_SIZE = 24
 
@@ -229,6 +229,11 @@ class TurnUnit(IntEnum):
 class PageEnd(IntEnum):
     FIRST = 0
     LAST = 1
+
+
+class HostPageLayout(IntEnum):
+    DEFAULT = 0
+    GRID = 1
 
 
 class ControllerViewKind(IntEnum):
@@ -1326,7 +1331,7 @@ CMD_INFO: dict[int, Info] = {
     Cmd.GROOVE_ACTIVE: Info("GrooveActive", "groove active", (), 3, "value_op"),
     Cmd.GROOVE_AMOUNT: Info("GrooveAmount", "groove amount", (), 3, "value_op"),
     Cmd.GROOVE_PARAM: Info("GrooveParam", "groove {param}", ((("param", 0, 16, False),),), 3, "value_op"),
-    Cmd.HOST_PAGE_SHOW: Info("HostPageShow", "hostpage show/{columns}/{rows}/{encoders}/{rows_per_set}", ((("columns", 0, 16, False),), (("rows", 0, 16, False),), (("encoders", 0, 16, False),), (("rows_per_set", 0, 16, False),),), 1, "bool"),
+    Cmd.HOST_PAGE_SHOW: Info("HostPageShow", "hostpage show/{columns}/{rows}/{encoders}/{rows_per_set}/{layout}", ((("columns", 0, 16, False),), (("rows", 0, 16, False),), (("encoders", 0, 16, False),), (("rows_per_set", 0, 8, False), ("layout", 8, 8, False),),), 1, "bool"),
     Cmd.HOST_PAGE_CELL_TURN: Info("HostPageCellTurn", "hostpage cell/{cell}/turn/{unit}/{resolution}/{epoch}", ((("cell", 0, 16, False),), (("epoch", 0, 16, False),), (("unit", 0, 16, False),), (("resolution", 0, 16, False),),), 2, "i32"),
     Cmd.HOST_PAGE_CELL_PRESS: Info("HostPageCellPress", "hostpage cell/{cell}/press/{epoch}", ((("cell", 0, 16, False),), (("epoch", 0, 16, False),),), 1, "bool"),
     Cmd.HOST_PAGE_CELL_TOUCH: Info("HostPageCellTouch", "hostpage cell/{cell}/touch/{epoch}", ((("cell", 0, 16, False),), (("epoch", 0, 16, False),),), 1, "bool"),
@@ -7544,14 +7549,15 @@ class CmdGrooveParam(Record):
 
 
 class CmdHostPageShow(Record):
-    """hostpage show/{columns}/{rows}/{encoders}/{rows_per_set}"""
+    """hostpage show/{columns}/{rows}/{encoders}/{rows_per_set}/{layout}"""
 
     __slots__ = ()
     KIND = "bool"
     columns = _i0
     rows = _i1
     encoders = _i2
-    rows_per_set = _i3
+    rows_per_set = _part(3, 0, 8)
+    layout = _part(3, 8, 8)
     value = _value("bool")
 
 

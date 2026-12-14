@@ -323,6 +323,22 @@ impl BinIdx for usize {
     }
 }
 
+/// A small number (0..255) in the low byte of its slot: the high byte may hold a field packed
+/// after it (e.g. the [`HostPageLayout`](super::types::HostPageLayout) of `HostPageShow`).
+impl BinIdx for u8 {
+    fn put(&self, idx: &mut IdxOut) {
+        idx.push(u16::from(*self));
+    }
+
+    fn get(idx: &mut IdxIn) -> Option<Self> {
+        idx.take().map(|v| (v & 0xFF) as u8)
+    }
+
+    fn describe(field: &'static str, slots: &mut Vec<IdxSlot>) {
+        slots.push(vec![IdxPart { name: field.to_string(), shift: 0, bits: 8, signed: false }]);
+    }
+}
+
 /// A signed index (-32768..32767).
 impl BinIdx for i32 {
     const SIGNED: bool = true;

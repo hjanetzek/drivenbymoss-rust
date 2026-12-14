@@ -430,9 +430,10 @@ commands! {
     // and the selection: it applies these to its own screen and reports the result.
 
     /// A surface shows (true) or no longer shows (false) the host's pages, with its shape: the
-    /// columns and rows of cells, the encoders of a row, the rows of a control set. On true the
-    /// host chooses its layout and reports all of the page (a dump); on false it may stop.
-    HostPageShow = 0x8C01 { columns: usize, rows: usize, encoders: usize, rows_per_set: usize } @ HostPage ["show" columns rows encoders rows_per_set] => value: bool, feature = HostPages;
+    /// columns and rows of cells, the encoders of a row, the rows of a control set, and the
+    /// layout it asks for. On true the host chooses its layout and reports all of the page (a
+    /// dump); on false it may stop.
+    HostPageShow = 0x8C01 { columns: usize, rows: usize, encoders: usize, rows_per_set: u8, layout: HostPageLayout } @ HostPage ["show" columns rows encoders rows_per_set layout] => value: bool, feature = HostPages;
     /// Turn a cell by `delta` steps of `unit`; the host does the value math. `epoch` is the
     /// reported `/hostpage/epoch`: the host drops a command of another one.
     HostPageCellTurn = 0x8C02 { cell: usize, epoch: usize, unit: TurnUnit, resolution: Resolution } @ HostPage ["cell" cell "turn" unit resolution epoch] => delta: i32, feature = HostPages;

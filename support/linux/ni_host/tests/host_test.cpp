@@ -60,6 +60,11 @@ static void setBit( Bytes& report, size_t firstByte, int bit )
     report[firstByte + (size_t)( bit / 8 )] |= (uint8_t)( 1 << ( bit % 8 ) );
 }
 
+static void clearBit( Bytes& report, size_t firstByte, int bit )
+{
+    report[firstByte + (size_t)( bit / 8 )] &= (uint8_t)~( 1 << ( bit % 8 ) );
+}
+
 // The query of DrivenByMoss whether the device is there, and the message that it is gone
 static const uint8_t query[] = { 0xF0, 0x7D, 0x44, 0x42, 0x4D, 0x11, 0xF7 };
 static const Bytes   gone    = { 0xF0, 0x7D, 0x44, 0x42, 0x4D, 0x13, 0xF7 };
@@ -239,6 +244,20 @@ static void testMk2()
     CHECK( midi.has( { 0xB0, 57, 127 } ) );
     CHECK( midi.has( { 0x90, 28, 127 } ) );
     CHECK( midi.has( { 0xB0, 70, 1 } ) );
+
+    // the buttons next to the displays (< >, not in NI's template): PAGE LEFT / RIGHT (CC 110 / 111)
+    midi.midi.clear();
+    report[9] = 0;
+    setBit( report, 1, MaschineMk2::BrowseLeft );
+    host.hidReport( report.data(), report.size() );
+    CHECK( midi.has( { 0xB0, 110, 127 } ) );
+    clearBit( report, 1, MaschineMk2::BrowseLeft );
+    setBit( report, 1, MaschineMk2::BrowseRight );
+    host.hidReport( report.data(), report.size() );
+    CHECK( midi.has( { 0xB0, 110, 0 } ) && midi.has( { 0xB0, 111, 127 } ) );
+    clearBit( report, 1, MaschineMk2::BrowseRight );
+    host.hidReport( report.data(), report.size() );
+    CHECK( midi.has( { 0xB0, 111, 0 } ) );
 
     // the main encoder: its 4 bit counter counts up clockwise (as in cabl), clockwise is +1
     // (CC 7, twos complement), also across the wrap from 15 to 0

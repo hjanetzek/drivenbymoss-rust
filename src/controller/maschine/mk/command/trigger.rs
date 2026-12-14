@@ -554,6 +554,19 @@ impl TriggerCommand for PageCommand {
         }
         let is_left = self.direction == Direction::Left;
         match ctx.modes.active_id() {
+            // The Mk2's parameters on the host's pages (not in the Java version): the previous /
+            // next page of the host, on its first row
+            Some(Modes::DeviceParams) if crate::controller::maschine::mk::surface::has_host_pages(ctx) => {
+                if let Some(mode) = ctx.active_mode() {
+                    if let Ok(mut mode) = mode.try_borrow_mut() {
+                        if is_left {
+                            mode.select_previous_item_page(ctx);
+                        } else {
+                            mode.select_next_item_page(ctx);
+                        }
+                    }
+                }
+            }
             Some(Modes::DeviceParams) => {
                 if is_left {
                     ctx.model.cursor_device_mut().select_previous();

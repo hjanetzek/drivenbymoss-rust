@@ -67,8 +67,16 @@ MCU_MODELS = ("mk2", "mk3")
 NO_LED = ("Push", "PshBrowse", "CapBrowse", "EncoderPush", "EncoderCap", "Navigation Push", "Navigation Touch", "TouchstripCap")
 
 
+# The controls which dbm-nihost sends although NI's template has none (support/linux/ni_host
+# src/mk2_host.cpp): the Mk2's arrows next to the displays (< >) as PAGE LEFT / RIGHT, the CCs of
+# the DrivenByMoss template of the Mk3
+EXTRA = {
+    "mk2": (("PageLeft", "input", "cc", 0, 110, False, 127, 0), ("PageRight", "input", "cc", 0, 111, False, 127, 0)),
+}
+
+
 def _table(model: str) -> list[TemplateControl]:
-    return [TemplateControl(*entry) for entry in TABLES[model]]
+    return [TemplateControl(*entry) for entry in TABLES[model] + EXTRA.get(model, ())]
 
 
 class MaschineDevice:

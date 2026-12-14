@@ -9,6 +9,7 @@ use crate::controller::maschine::core::maschine::Maschine;
 use crate::controller::maschine::core::brightness::SharedBrightness;
 use crate::controller::maschine::core::surface::{self as core_surface, shift_button};
 use crate::framework::ctx::Ctx;
+use crate::framework::page_surface::client::SharedClient;
 
 // MIDI CC
 pub const TOUCHSTRIP: i32 = 1;
@@ -141,6 +142,9 @@ pub struct MaschineExt {
     pub button_labels: String,
     /// The LED brightness setting (not in the Java version).
     pub brightness: SharedBrightness,
+    /// The host's pages in the Grid layout on the parameters mode (the Mk2, not in the Java
+    /// version).
+    pub host_grid: Option<SharedClient>,
 }
 
 impl MaschineExt {
@@ -154,6 +158,7 @@ impl MaschineExt {
             control_last_param_active: false,
             button_labels: String::new(),
             brightness: SharedBrightness::default(),
+            host_grid: None,
         }
     }
 }
@@ -206,6 +211,12 @@ pub fn install_trigger_sender(ctx: &mut Ctx) {
 /// Has the button with the given CC an RGB LED (a palette color)?
 pub fn is_rgb_button(cc: i32) -> bool {
     (BANK_1..BANK_1 + 8).contains(&cc) || (CURSOR_UP..=CURSOR_LEFT).contains(&cc)
+}
+
+/// True if the host has pages: the parameters mode drives them in the Grid layout (the Mk2 only,
+/// not in the Java version).
+pub fn has_host_pages(ctx: &Ctx) -> bool {
+    ext(ctx).host_grid.as_ref().is_some_and(|client| client.borrow().is_attached())
 }
 
 /// Set the display value of the ribbon on the controller (former `setRibbonValue`).

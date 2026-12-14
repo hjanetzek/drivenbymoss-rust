@@ -19,7 +19,7 @@ use super::{Capabilities, ControlSet, Input, LinkState, PageModel, PageSource, R
 use crate::daw::context::HostFeature;
 use crate::daw::host_page::HostPage;
 use crate::daw::model::Model;
-use crate::protocol::{Cmd, PageEnd, Resolution};
+use crate::protocol::{Cmd, HostPageLayout, PageEnd, Resolution};
 
 /// The name of the source while the host reports none.
 const DEFAULT_NAME: &str = "Host";
@@ -38,7 +38,12 @@ pub struct HostSource {
     /// The shape of the surface for `HostPageShow`: columns, rows, encoders of a row, rows of a
     /// control set.
     shape: [usize; 4],
+    /// The layout the surface asks for with `HostPageShow`.
+    layout: HostPageLayout,
 }
+
+/// The columns of the Grid layout (zynthian's rows of 6 cells, one control set per row).
+pub const GRID_COLUMNS: usize = 6;
 
 impl HostSource {
     /// A source for a surface with these capabilities.
@@ -46,7 +51,18 @@ impl HostSource {
         let (columns, rows) = capabilities.slot_area;
         let encoders = capabilities.row_encoders;
         let rows_per_set = if columns > 0 && encoders > columns { encoders.div_ceil(columns) } else { 1 };
-        HostSource { state: LinkState::Missing, name: DEFAULT_NAME.to_string(), mirror: PageModel::default(), generation: None, epoch: 0, queue: Vec::new(), shape: [columns, rows, encoders, rows_per_set] }
+        Self::with_shape([columns, rows, encoders, rows_per_set], HostPageLayout::Default)
+    }
+
+    /// A source in the host's Grid layout (doc/HOST_PAGE_PLAN.md §3.7) for a surface which shows
+    /// one row of 6 cells on 6 encoders (the JAM's host page strips, the Mk2's host grid): the
+    /// host reports rows of 6 cells with one control set per row.
+    pub fn grid() -> Self {
+        Self::with_shape([GRID_COLUMNS, 1, GRID_COLUMNS, 1], HostPageLayout::Grid)
+    }
+
+    fn with_shape(shape: [usize; 4], layout: HostPageLayout) -> Self {
+        HostSource { state: LinkState::Missing, name: DEFAULT_NAME.to_string(), mirror: PageModel::default(), generation: None, epoch: 0, queue: Vec::new(), shape, layout }
     }
 
     /// The command of an input, None if the host has none for it.
@@ -69,7 +85,7 @@ impl HostSource {
         };
         let [columns, rows, encoders, rows_per_set] = self.shape;
         Some(match input {
-            Input::Shown { on } => Cmd::HostPageShow { columns, rows, encoders, rows_per_set, value: on },
+            Input::Shown { on } => Cmd::HostPageShow { columns, rows, encoders, rows_per_set: rows_per_set.min(u8::MAX.into()) as u8, layout: self.layout, value: on },
             Input::SlotTurn { id, delta, fine, unit } => turn(id, delta, fine, unit),
             Input::SelectedTurn { delta, fine, unit } => turn(model.selected_slot?, delta, fine, unit),
             Input::SlotPress { id } => Cmd::HostPageCellPress { cell: id, epoch, value: true },
@@ -244,7 +260,7 @@ mod tests {
         assert!(matches!(&events[1..], [SourceEvent::Model(ModelChange::Snapshot(m))] if m.columns == 8 && m.pages.is_empty()));
         source.send(Input::Shown { on: true });
         source.poll(&model);
-        assert_eq!(backend.take_commands().commands().collect::<Vec<_>>(), [Cmd::HostPageShow { columns: 6, rows: 6, encoders: 12, rows_per_set: 2, value: true }]);
+        assert_eq!(backend.take_commands().commands().collect::<Vec<_>>(), [Cmd::HostPageShow { columns: 6, rows: 6, encoders: 12, rows_per_set: 2, layout: HostPageLayout::Default, value: true }]);
 
         // A page: 4x2, two sets, a toggle and a trigger
         let page = model.host_page_mut();
@@ -299,12 +315,31 @@ mod tests {
                 Cmd::HostPagePage { end: PageEnd::First, page: 2 },
                 Cmd::HostPagePage { end: PageEnd::First, page: 0 },
                 Cmd::HostPageCellReset { cell: 5, epoch: 5 },
-                Cmd::HostPageShow { columns: 6, rows: 6, encoders: 12, rows_per_set: 2, value: false },
+                Cmd::HostPageShow { columns: 6, rows: 6, encoders: 12, rows_per_set: 2, layout: HostPageLayout::Default, value: false },
             ]
         );
         // Without a page: an empty model of the host's size
         model.host_page_mut().exists = false;
         let events = source.poll(&model);
         assert!(matches!(events.as_slice(), [SourceEvent::Model(ModelChange::Snapshot(m))] if m.pages.is_empty() && m.slots.len() == 8));
+    }
+
+    #[test]
+    fn grid_layout() {
+        let (model, backend) = daw(true);
+        let mut source = HostSource::grid();
+        source.poll(&model);
+        source.send(Input::Shown { on: true });
+        source.send(Input::Shown { on: false });
+        source.poll(&model);
+        assert_eq!(
+            backend.take_commands().commands().collect::<Vec<_>>(),
+            [
+                Cmd::HostPageShow { columns: 6, rows: 1, encoders: 6, rows_per_set: 1, layout: HostPageLayout::Grid, value: true },
+                Cmd::HostPageShow { columns: 6, rows: 1, encoders: 6, rows_per_set: 1, layout: HostPageLayout::Grid, value: false },
+            ]
+        );
+        let show = Cmd::HostPageShow { columns: 6, rows: 1, encoders: 6, rows_per_set: 1, layout: HostPageLayout::Grid, value: true };
+        assert_eq!(crate::protocol::bin::command_line(&show), "int\thostpage\tshow/6/1/6/1/grid\t1");
     }
 }

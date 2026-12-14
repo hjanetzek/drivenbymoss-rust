@@ -28,11 +28,15 @@
 //!
 //! **The host page strips** (`Modes::HostStrips`, doc/HOST_PAGE_PLAN.md §5.1): with the host's
 //! pages available, CONTROL cycles device parameters → host page strips → device parameters (the
-//! strips take the user mode's place). Only the strips show the host's active row; the grid keeps
-//! its view. PAGE LEFT/RIGHT step the control set (at the first / last set of a page, the page),
-//! Select + PAGE LEFT/RIGHT the row, Select + a strip touch assigns the cell to a remote slot.
-//! Select + CONTROL opens the full surface with the host source first (then the next sources, then
-//! off); leaving it returns to the strips. [`sync`] keeps `Shown` on while either shows the host.
+//! strips take the user mode's place). The strips have a client of their own on the host's
+//! **Grid layout** (rows of 6 cells, one control set per row, [`HostSource::grid`]): strips 2-7
+//! are the 6 cells of the host's active row, strips 1 and 8 are off ([`strips_mapping`]). The grid
+//! keeps its view. The main encoder steps the row (at the first / last row of a page the previous
+//! page's last row / the next page), as PAGE LEFT/RIGHT do; Select + PAGE LEFT/RIGHT the row
+//! within the page, Select + a strip touch assigns the cell to a remote slot. Select + CONTROL
+//! opens the full surface with the host source first (then the next sources, then off); leaving
+//! it returns to the strips. [`sync`] keeps one `Shown` on: the strips' (Grid) or the full
+//! surface's (Default).
 
 use std::rc::Rc;
 
@@ -43,8 +47,8 @@ use crate::framework::ids::{ButtonId, ContinuousId, Modes, Views};
 use crate::controller::maschine::core::colors;
 use crate::framework::page_surface::client::{EncoderFunction, EncoderKind, PadFunction, SharedClient, SurfaceClient, SurfaceMapping, UiColors};
 use crate::framework::page_surface::view::{palette_index, state_text, PageSurfaceMode, PageSurfaceView};
-use crate::framework::page_surface::host::HostSource;
-use crate::framework::page_surface::{ColorDepth, Input, LinkState, PageSource};
+use crate::framework::page_surface::host::{HostSource, GRID_COLUMNS};
+use crate::framework::page_surface::{ColorDepth, Input, LinkState, PageSource, SlotKind};
 use crate::framework::surface_link::{LinkSource, DEFAULT_LINK};
 use crate::framework::value_changer::RelativeEncoding;
 use crate::midi::ButtonEvent;
@@ -52,6 +56,8 @@ use crate::midi::ButtonEvent;
 /// The state of the surface in the JAM's state.
 pub struct JamSurface {
     pub client: SharedClient,
+    /// The host page strips: the host source in the Grid layout.
+    pub strips: SharedClient,
     /// True while the JAM is the surface.
     pub active: bool,
     /// The view and the mode before the surface was switched on.
@@ -99,6 +105,19 @@ pub fn mapping() -> SurfaceMapping {
     mapping
 }
 
+/// The mapping of the host page strips (the host's Grid layout): strips 2-7 are the 6 cells of
+/// the active row; strips 1 and 8 have no function (their LEDs are off); the main encoder steps the
+/// rows (not through the mapping: [`SurfaceOrEncoder`]).
+pub fn strips_mapping() -> SurfaceMapping {
+    let mut encoders = vec![EncoderFunction::None];
+    encoders.extend((0..GRID_COLUMNS).map(EncoderFunction::RowSlot));
+    encoders.push(EncoderFunction::None);
+    let mut mapping = SurfaceMapping::new(8, 8).encoders(EncoderKind::Absolute, encoders).main_encoder(RelativeEncoding::TwosComplement);
+    mapping.touch_encoders = true;
+    mapping.color_depth = ColorDepth::Palette;
+    mapping
+}
+
 /// The sources of the JAM, in the order of Select + CONTROL: the surface link (the Electra One),
 /// the host's pages.
 fn sources(mapping: &SurfaceMapping) -> Vec<Box<dyn PageSource>> {
@@ -109,7 +128,8 @@ impl JamSurface {
     pub fn new() -> Self {
         let mapping = mapping();
         let sources = sources(&mapping);
-        JamSurface { client: SurfaceClient::shared(mapping, sources), active: false, previous: None, pending_text: None, start: 0 }
+        let strips = SurfaceClient::shared(strips_mapping(), vec![Box::new(HostSource::grid())]);
+        JamSurface { client: SurfaceClient::shared(mapping, sources), strips, active: false, previous: None, pending_text: None, start: 0 }
     }
 }
 
@@ -139,15 +159,20 @@ pub fn are_strips_active(ctx: &Ctx) -> bool {
 
 /// True if the host reports pages (the host page strips are available).
 pub fn has_host_pages(ctx: &Ctx) -> bool {
-    surface(ctx).client.borrow().source_state(HOST_SOURCE) == LinkState::Attached
+    surface(ctx).strips.borrow().is_attached()
+}
+
+/// The client of the host page strips.
+pub fn strips_client(ctx: &Ctx) -> SharedClient {
+    Rc::clone(&surface(ctx).strips)
 }
 
 /// Register the view and the modes (in `init`).
 pub fn register(ctx: &mut Ctx) {
     let client = surface(ctx).client.clone();
     ctx.register_view(Views::SurfaceLink, PageSurfaceView::new(client.clone()));
-    ctx.register_mode(Modes::SurfaceLink, PageSurfaceMode::new(client.clone()));
-    ctx.register_mode(Modes::HostStrips, PageSurfaceMode::with_name(client, "Host Pages"));
+    ctx.register_mode(Modes::SurfaceLink, PageSurfaceMode::new(client));
+    ctx.register_mode(Modes::HostStrips, PageSurfaceMode::with_name(strips_client(ctx), "Host Pages"));
     // The touches of the strips (Java binds the no-op command): only for the surface
     for index in 0..8 {
         let id = ContinuousId::get(ContinuousId::Fader1, index);
@@ -178,22 +203,34 @@ fn notify_state_pending(ctx: &mut Ctx) {
     surface_mut(ctx).pending_text = Some((text, PENDING_POLLS));
 }
 
-/// Show the current source while the full surface is on or the host page strips are active,
-/// with the host source for the strips; else show none. Any transition calls it, and the tick:
-/// `Shown` changes only when the result changes (one `HostPageShow` on, one off). Without the
-/// host's pages the strips fall back to the device parameters.
+/// The full surface shows its current source while it is on, the strips' client the host's
+/// Grid layout while the host page strips are active. Any transition calls it, and the tick:
+/// `Shown` changes only when the result changes (one `HostPageShow` on, one off; between the
+/// strips and the full surface on the host the off of the one, then the on of the other, see
+/// [`poll_clients`]). Without the host's pages the strips fall back to the device parameters.
 pub fn sync(ctx: &mut Ctx) {
     let mut strips = are_strips_active(ctx);
     if strips && !has_host_pages(ctx) {
         ctx.set_active_mode(Modes::DeviceParams);
         strips = false;
     }
-    let shown = is_active(ctx) || strips;
-    let mut client = surface(ctx).client.borrow_mut();
-    if strips {
-        client.select_source(HOST_SOURCE);
+    let active = is_active(ctx);
+    surface(ctx).strips.borrow_mut().set_shown(strips);
+    surface(ctx).client.borrow_mut().set_shown(active);
+}
+
+/// Poll both clients: the one which does not show first, so that the host gets its
+/// `HostPageShow` off before the other's on. The state changes of the full surface's source.
+fn poll_clients(ctx: &mut Ctx) -> Vec<LinkState> {
+    let (client, strips) = (surface(ctx).client.clone(), surface(ctx).strips.clone());
+    if strips.borrow().is_shown() {
+        let states = client.borrow_mut().poll(&ctx.model);
+        strips.borrow_mut().poll(&ctx.model);
+        states
+    } else {
+        strips.borrow_mut().poll(&ctx.model);
+        client.borrow_mut().poll(&ctx.model)
     }
-    client.set_shown(shown);
 }
 
 /// Shift + CONTROL: the host page strips on the host's first remote control page (zynthian:
@@ -207,13 +244,13 @@ pub fn show_first_remote_page(ctx: &mut Ctx) -> bool {
         ctx.set_active_mode(Modes::HostStrips);
     }
     sync(ctx);
-    surface(ctx).client.borrow_mut().send(Input::SectionSelect { section: 0 });
+    surface(ctx).strips.borrow_mut().send(Input::SectionSelect { section: 0 });
     ctx.notify("Remote Controls");
     true
 }
 
 /// Switch the surface on, with the first available source (or the current one without any: it
-/// shows "no provider"); from the host page strips with the host source.
+/// shows "no provider"); from the host page strips with the host source (in its Default layout).
 pub fn enter(ctx: &mut Ctx) {
     if is_active(ctx) {
         return;
@@ -239,7 +276,7 @@ pub fn enter(ctx: &mut Ctx) {
 }
 
 /// Switch the surface off: back to the view and the mode before (or keep the one which was
-/// selected instead); the host page strips show the host source again.
+/// selected instead); the host page strips show the host's Grid layout again.
 pub fn leave(ctx: &mut Ctx) {
     if !is_active(ctx) {
         return;
@@ -290,8 +327,7 @@ pub fn toggle(ctx: &mut Ctx) {
 pub fn poll(ctx: &mut Ctx) {
     // A mode button which switched the host page strips on or off
     sync(ctx);
-    let client = surface(ctx).client.clone();
-    let states = client.borrow_mut().poll(&ctx.model);
+    let states = poll_clients(ctx);
     if !is_active(ctx) {
         // The host's pages went away: the strips fall back (next tick's show is then off)
         sync(ctx);
@@ -327,11 +363,17 @@ pub fn poll(ctx: &mut Ctx) {
 /// The strips of the surface or of the host page strips (in `updateFaders`), `None` if neither
 /// mode is active.
 pub fn fader_configs(ctx: &Ctx) -> Option<[FaderConfig; 8]> {
-    if !(is_active(ctx) && ctx.modes.is_active(Modes::SurfaceLink)) && !are_strips_active(ctx) {
+    let client = if is_active(ctx) && ctx.modes.is_active(Modes::SurfaceLink) {
+        &surface(ctx).client
+    } else if are_strips_active(ctx) {
+        &surface(ctx).strips
+    } else {
         return None;
-    }
-    let client = surface(ctx).client.borrow();
+    };
+    let client = client.borrow();
     Some(std::array::from_fn(|index| match client.encoder_value(index) {
+        // A relative cell (e.g. a Lua widget's knob) has no value: a dot in the middle
+        Some((_, color)) if client.encoder_slot_kind(index) == Some(SlotKind::Relative) => FaderConfig::new(FaderConfig::TYPE_DOT, palette_index(ctx, color), 64),
         Some((value, color)) => FaderConfig::new(FaderConfig::TYPE_SINGLE, palette_index(ctx, color), value),
         None => FaderConfig::new(FaderConfig::TYPE_SINGLE, 0, 0),
     }))
@@ -344,16 +386,23 @@ struct StripTouchCommand {
 
 impl TriggerCommand for StripTouchCommand {
     fn execute(&mut self, ctx: &mut Ctx, event: ButtonEvent, _velocity: i32) {
-        if !(is_active(ctx) || are_strips_active(ctx)) || event == ButtonEvent::Long {
+        if event == ButtonEvent::Long {
             return;
         }
-        let client = surface(ctx).client.clone();
-        // Select + touching strip n: the active row's cell n goes to slot n of the host's
-        // remote control page (zynthian-ui remote pages)
+        let client = if is_active(ctx) {
+            surface(ctx).client.clone()
+        } else if are_strips_active(ctx) {
+            surface(ctx).strips.clone()
+        } else {
+            return;
+        };
+        // Select + touching strip n: the active row's cell of the strip goes to slot n of the
+        // host's remote control page (zynthian-ui remote pages)
         if ctx.surface.is_select_pressed() {
             if event == ButtonEvent::Down {
                 ctx.surface.set_trigger_consumed(ButtonId::Select);
-                let name = client.borrow_mut().assign_row_cell(self.index, self.index as i32);
+                let column = client.borrow().encoder_column(self.index);
+                let name = column.and_then(|column| client.borrow_mut().assign_row_cell(column, self.index as i32));
                 if let Some(name) = name {
                     let what = if name.is_empty() { "-".to_string() } else { name };
                     ctx.notify(&format!("Remote {}: {what}", self.index + 1));
@@ -405,7 +454,7 @@ impl<C: TriggerCommand> TriggerCommand for SurfaceOr<C> {
             if event != ButtonEvent::Down {
                 return;
             }
-            let client = surface(ctx).client.clone();
+            let client = surface(ctx).strips.clone();
             if ctx.surface.is_select_pressed() {
                 ctx.surface.set_trigger_consumed(ButtonId::Select);
                 client.borrow_mut().step_row(step);
@@ -435,7 +484,9 @@ impl<C: TriggerCommand> TriggerCommand for SurfaceOr<C> {
     }
 }
 
-/// The main encoder: the selected slot on the surface, otherwise the encoder modes.
+/// The main encoder: the selected slot on the surface; on the host page strips a plain turn steps
+/// the rows (at the ends of a page the page, as PAGE LEFT/RIGHT); otherwise (and with Shift,
+/// Select or a temporary encoder mode, e.g. Perform held) the encoder modes.
 pub struct SurfaceOrEncoder<C: ContinuousCommand> {
     inner: C,
 }
@@ -448,6 +499,11 @@ impl<C: ContinuousCommand> SurfaceOrEncoder<C> {
 
 impl<C: ContinuousCommand> ContinuousCommand for SurfaceOrEncoder<C> {
     fn execute(&mut self, ctx: &mut Ctx, value: i32) {
+        if are_strips_active(ctx) && strips_take_the_encoder(ctx) {
+            let delta = ctx.model.value_changer().decode(value);
+            surface(ctx).strips.borrow_mut().step_set_or_page(delta.signum());
+            return;
+        }
         if !is_active(ctx) {
             self.inner.execute(ctx, value);
             return;
@@ -459,6 +515,12 @@ impl<C: ContinuousCommand> ContinuousCommand for SurfaceOrEncoder<C> {
             ctx.surface.set_trigger_consumed(ButtonId::Shift);
         }
     }
+}
+
+/// True if a turn of the main encoder steps the rows of the host page strips: no Shift, no
+/// Select and no temporary encoder mode (Tempo, Swing, Perform, ..., the browser) which take it.
+pub fn strips_take_the_encoder(ctx: &Ctx) -> bool {
+    !ctx.surface.is_shift_pressed() && !ctx.surface.is_select_pressed() && jam::encoder_manager(ctx).borrow().temporary_encoder_mode().is_none()
 }
 
 /// Keep the surface client reachable for the tests.

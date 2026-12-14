@@ -14,10 +14,12 @@ handling (``hostpage …``).
   zynthian's screen shows them. It is the host's state: the JAM's input changes it through the
   commands, and ``select_on_screen`` changes it as zynthian's touch or its own encoders would.
   The core shows only what is reported, so the JAM follows either way.
-- **The view of a bridge** (``HostPageView``): the layout for the shape of ``hostpage show``
-  (8 columns: two pages a row, as ``grid8x6``; else one, as ``grid4x6``), the windows of 6 rows
-  (the reported pages), the reports and the commands. Cell commands of another epoch are
-  dropped.
+- **The view of a bridge** (``HostPageView``): the layout for the shape and the layout of
+  ``hostpage show``: ``default`` (8 columns: two pages a row, as ``grid8x6``; else one, as
+  ``grid4x6``, the windows of 6 rows are the reported pages) or ``grid`` (zynthian's Grid layout:
+  each section's controllers packed into rows of 6 cells, one control set per row, the rows of a
+  section in pages of up to 6 rows), the reports and the commands. Cell commands of another epoch
+  are dropped.
 - **Value math** (the host's): an encoder detent is zynthian's ``nudge`` (a list one item per
   click, floats by 1/100 of the range); a strip's travel moves the normalized value by
   delta/127 (fine: a tenth), stepped controllers accumulate and step at 1/(items - 1).
@@ -38,6 +40,8 @@ M = protocol.Msg
 KIND_EMPTY, KIND_FADER, KIND_LIST, KIND_TOGGLE, KIND_TRIGGER, KIND_RELATIVE, KIND_ACTION = range(7)
 CELLS_PER_SET = 4
 WINDOW_ROWS = 6
+GRID_COLUMNS = 6
+"""The cells of a row of the Grid layout."""
 TRAVEL = 127.0
 FINE = 10.0
 
@@ -319,6 +323,24 @@ class HostPages:
         self.select_on_screen(self.screen.page + delta)
 
 
+@dataclass
+class GridRow:
+    """A row of the Grid layout: a section's controllers (up to 6), each with its zynthian page
+    (global index) and its slot there."""
+
+    section: int
+    name: str
+    cells: list[tuple[int, int, Control]]
+
+
+@dataclass
+class GridPage:
+    """A page of the Grid layout: up to 6 rows of one section."""
+
+    name: str
+    rows: list[GridRow]
+
+
 class HostPageView:
     """The pages of one bridge: the layout for its surface, the reports and the commands."""
 
@@ -326,6 +348,7 @@ class HostPageView:
         self.pages = pages
         self.shown = False
         self.columns = 8
+        self.layout = protocol.HostPageLayout.DEFAULT
         self.epoch = 0
         self._structure = None
         self._generation = None
@@ -333,6 +356,53 @@ class HostPageView:
         """Cell commands of another epoch (tests)."""
 
     # Layout
+
+    @property
+    def grid(self) -> bool:
+        return self.layout == protocol.HostPageLayout.GRID
+
+    def grid_pages(self) -> list[GridPage]:
+        """The Grid layout of the chain: per section its controllers (gaps skipped) packed into
+        rows of 6, the rows in pages of up to 6."""
+        result = []
+        index = 0
+        for s, section in enumerate(self.pages.chain.sections):
+            controls = []
+            for page in section.pages:
+                for slot, control in enumerate(page.controls):
+                    if control is not None:
+                        controls.append((index, slot, control))
+                index += 1
+            rows = [controls[i:i + GRID_COLUMNS] for i in range(0, len(controls), GRID_COLUMNS)]
+            named = [GridRow(s, f"{section.name} {r + 1}" if len(rows) > 1 else section.name, cells) for r, cells in enumerate(rows)]
+            windows = [named[i:i + WINDOW_ROWS] for i in range(0, len(named), WINDOW_ROWS)]
+            for w, window in enumerate(windows):
+                result.append(GridPage(f"{section.name} {w + 1}" if len(windows) > 1 else section.name, window))
+        return result
+
+    def grid_position(self) -> tuple[int, int]:
+        """The page and the row of the screen's controller (else of its page) in the Grid layout."""
+        screen = self.pages.screen
+        fallback = None
+        for p, page in enumerate(self.grid_pages()):
+            for r, row in enumerate(page.rows):
+                for global_index, slot, _ in row.cells:
+                    if (global_index, slot) == (screen.page, screen.slot):
+                        return p, r
+                    if global_index == screen.page and fallback is None:
+                        fallback = (p, r)
+        return fallback or (0, 0)
+
+    def grid_row(self, row: int) -> GridRow | None:
+        pages = self.grid_pages()
+        page = self.grid_position()[0]
+        rows = pages[page].rows if page < len(pages) else []
+        return rows[row] if 0 <= row < len(rows) else None
+
+    def select_grid_row(self, row: GridRow | None) -> None:
+        """Select a row: its first controller on the screen."""
+        if row is not None and row.cells:
+            self.pages.select_on_screen(row.cells[0][0], row.cells[0][1])
 
     @property
     def sets_per_row(self) -> int:
@@ -344,9 +414,13 @@ class HostPageView:
 
     @property
     def window(self) -> int:
+        if self.grid:
+            return self.grid_position()[0]
         return self.pages.screen.page // self.sets_per_window
 
     def window_count(self) -> int:
+        if self.grid:
+            return max(1, len(self.grid_pages()))
         return max(1, math.ceil(len(self.pages.pages()) / self.sets_per_window))
 
     def shown_sets(self) -> list[tuple[int, int, ControlPage]]:
@@ -358,6 +432,13 @@ class HostPageView:
     def cell_of(self, cell: int) -> tuple[int, Control | None] | None:
         """The global page index and the controller of a cell, None if no page is there."""
         row, column = divmod(cell, self.columns)
+        if self.grid:
+            place = self.grid_row(row)
+            if place is None:
+                return None
+            if column >= len(place.cells):
+                return place.cells[0][0], None
+            return place.cells[column][0], place.cells[column][2]
         index = row * self.sets_per_row + column // CELLS_PER_SET
         sets = self.shown_sets()
         if not 0 <= row < WINDOW_ROWS or index >= len(sets):
@@ -368,7 +449,7 @@ class HostPageView:
 
     def _check_structure(self) -> None:
         """A new epoch when the cells hold other controllers (chain, window, layout)."""
-        structure = (self.pages.chain_index, self.window, self.columns)
+        structure = (self.pages.chain_index, self.window, self.columns, self.layout)
         if structure != self._structure:
             self._structure = structure
             self.epoch = (self.epoch + 1) & 0xFFFF
@@ -380,6 +461,9 @@ class HostPageView:
         if not self.shown:
             return
         self._check_structure()
+        if self.grid:
+            self.report_grid(put)
+            return
         pages = self.pages
         chain = pages.chain
         screen = pages.screen
@@ -437,13 +521,68 @@ class HostPageView:
         put(M.HOST_PAGE_ROW, (selected_set // self.sets_per_row) if selected_set >= 0 else 0)
         put(M.HOST_CELL_SELECTED, selected_cell)
 
+    def report_grid(self, put) -> None:
+        """The Grid layout: rows of 6 cells, one control set per row."""
+        chain = self.pages.chain
+        screen = self.pages.screen
+        pages = self.grid_pages()
+        page_index, row_index = self.grid_position()
+        rows = pages[page_index].rows if pages else []
+        put(M.HOST_PAGE_EPOCH, self.epoch)
+        put(M.HOST_PAGE_EXISTS, True)
+        put(M.HOST_PAGE_TITLE, f"Host · {chain.name}")
+        put(M.HOST_PAGE_COLUMNS, GRID_COLUMNS)
+        put(M.HOST_PAGE_ROWS, WINDOW_ROWS)
+        put(M.HOST_PAGE_COUNT, len(pages))
+        for p, page in enumerate(pages):
+            put(M.HOST_PAGE_NAME | p << 16, page.name)
+        put(M.HOST_PAGE_SELECTED, page_index)
+        put(M.HOST_SECTION_COUNT, len(chain.sections))
+        for s, section in enumerate(chain.sections):
+            put(M.HOST_SECTION_NAME | s << 16, section.name)
+            put(M.HOST_SECTION_COLOR | s << 16, section.color)
+        put(M.HOST_SET_COUNT, len(rows))
+        for r, row in enumerate(rows):
+            put(M.HOST_SET_NAME | r << 16, row.name)
+            put(M.HOST_SET_SECTION | r << 16, row.section)
+            put(M.HOST_SET_COLOR | r << 16, chain.sections[row.section].color)
+        put(M.HOST_SET_SELECTED, row_index if rows else -1)
+        put(M.HOST_SECTION_SELECTED, rows[row_index].section if rows else -1)
+        selected_cell = -1
+        for cell in range(GRID_COLUMNS * WINDOW_ROWS):
+            base = cell << 16
+            r, column = divmod(cell, GRID_COLUMNS)
+            row = rows[r] if r < len(rows) else None
+            if row is None or column >= len(row.cells):
+                put(M.HOST_CELL_KIND | base, KIND_EMPTY)
+                put(M.HOST_CELL_NAME | base, "")
+                put(M.HOST_CELL_ENABLED | base, False)
+                put(M.HOST_CELL_SET | base, r if row is not None else -1)
+                continue
+            global_index, slot, control = row.cells[column]
+            put(M.HOST_CELL_KIND | base, control.kind)
+            put(M.HOST_CELL_NAME | base, control.name)
+            put(M.HOST_CELL_COLOR | base, chain.sections[row.section].color)
+            put(M.HOST_CELL_VALUE | base, control.fraction)
+            put(M.HOST_CELL_TEXT | base, control.text)
+            put(M.HOST_CELL_STEPS | base, control.steps)
+            put(M.HOST_CELL_ON | base, control.toggle and control.value > control.minimum)
+            put(M.HOST_CELL_ENABLED | base, True)
+            put(M.HOST_CELL_SET | base, r)
+            if (global_index, slot) == (screen.page, screen.slot):
+                selected_cell = cell
+        put(M.HOST_PAGE_ROW, row_index)
+        put(M.HOST_CELL_SELECTED, selected_cell)
+
     # Commands
 
-    def show(self, columns: int, on: bool, forget: Callable[[], None]) -> None:
-        """``hostpage show``: the layout for the surface (8 columns: two pages a row), a dump."""
+    def show(self, columns: int, layout: int, on: bool, forget: Callable[[], None]) -> None:
+        """``hostpage show``: the layout for the surface (Grid: rows of 6; else 8 columns: two
+        pages a row), a dump."""
         self.shown = bool(on)
         if on:
-            self.columns = 8 if columns >= 8 else CELLS_PER_SET
+            self.layout = protocol.HostPageLayout(layout)
+            self.columns = GRID_COLUMNS if self.grid else 8 if columns >= 8 else CELLS_PER_SET
             forget()
 
     def _control(self, cell: int, epoch: int):
@@ -467,7 +606,13 @@ class HostPageView:
             return True
         global_index, control = place
         # A tap selects the page and the controller on the screen, then acts by its kind
-        self.pages.select_on_screen(global_index, cell % self.columns % CELLS_PER_SET)
+        if self.grid:
+            row = self.grid_row(cell // self.columns)
+            column = cell % self.columns
+            if row is not None and column < len(row.cells):
+                self.pages.select_on_screen(row.cells[column][0], row.cells[column][1])
+        else:
+            self.pages.select_on_screen(global_index, cell % self.columns % CELLS_PER_SET)
         if control is not None:
             control.press()
         return True
@@ -479,7 +624,10 @@ class HostPageView:
         return True
 
     def select_row(self, row: int) -> bool:
-        """The page in the row (with two a row: the same half as before)."""
+        """The page in the row (with two a row: the same half as before; Grid: the row)."""
+        if self.grid:
+            self.select_grid_row(self.grid_row(row))
+            return True
         half = self.pages.screen.page % self.sets_per_row
         index = self.window * self.sets_per_window + row * self.sets_per_row + half
         count = len(self.pages.pages())
@@ -490,6 +638,11 @@ class HostPageView:
     def select_window(self, window: int, last: bool = False) -> bool:
         """Show the window: select its first page, or its last one (``<`` from a window's first
         set, ``HostPagePage`` with ``PageEnd.LAST``)."""
+        if self.grid:
+            pages = self.grid_pages()
+            if 0 <= window < len(pages) and pages[window].rows:
+                self.select_grid_row(pages[window].rows[-1 if last else 0])
+            return True
         if 0 <= window < self.window_count():
             first = window * self.sets_per_window
             if last:
@@ -499,6 +652,9 @@ class HostPageView:
         return True
 
     def select_set(self, index: int) -> bool:
+        if self.grid:
+            self.select_grid_row(self.grid_row(index))
+            return True
         sets = self.shown_sets()
         if 0 <= index < len(sets):
             self.pages.select_on_screen(sets[index][0])

@@ -301,7 +301,7 @@ features: the Bitwig extension before it reported its features); a host which re
 | `deviceCommands` | Commands to the device itself instead of the sibling index | `device\|primary\|drum\|eq window/toggle\|expand/toggle\|bypass\|remove\|duplicate\|select`, `device sibling/<i+1>/bypass\|remove\|duplicate\|select` (`device <index+1>/…`, `device window <0\|1>`), `drum\|primary pad/<p>/select` (nothing) |
 | `layoutStep` | Previous/next panel layout of the host | `application layout/-\|+` (`application layout <index>`) |
 | `clipLauncherNavigator` | The host's clip launcher navigator (only reported if the model setup has `wantsClipLauncherNavigator`; Bitwig: `ClipLauncherNavigatorImpl` of the Java version, a bank of one track following its own cursor track with one scene, its slot selected, the scene window following its scene) | `navigator selectTrack <position>` (then `track <p>/select`), `navigator tracks\|clips\|scenes/-\|+` (the core selects the slot of the new track itself, as the Reaper version) |
-| `hostPages` | The host provides parameter pages (doc/HOST_PAGE_PLAN.md): a page surface (the Maschine JAM, Select + CONTROL) shows them; binary hosts only | `hostpage show\|cell/<c>/turn\|press\|touch\|reset\|row\|page\|set\|section` (§4.12; nothing without) |
+| `hostPages` | The host provides parameter pages (doc/HOST_PAGE_PLAN.md): a page surface (the Maschine JAM: Select + CONTROL and the CONTROL strips; the Maschine Mk2: its Parameters mode) shows them; binary hosts only | `hostpage show\|cell/<c>/turn\|press\|touch\|reset\|row\|page\|set\|section` (§4.12; nothing without) |
 | `controllerViews` | The host follows the view the user picks on the controller (zynthian switches its screen); binary hosts only | `controller view <kind>` (§4.13; nothing without) |
 | `clipEditWindow` | The host shows the visible window of the controller's step sequencer (zynthian scrolls its editor); binary hosts only | `clip editWindow "<start> <length> <low> <high>"` (§4.13; nothing without) |
 | `snapshots` | The host keeps a set of snapshots (zynthian's ZS3): a snapshot view (the Maschine JAM, Select + SONG) loads, stores and removes them; binary hosts only | `snapshot <i>/load\|store\|remove` (§3.11, §4.14; without: the view shows all pads off, "No snapshots", nothing is sent) |
@@ -829,7 +829,7 @@ automation is recorded, so that old values do not jump back). Reaper honours bot
 
 | Command | Host action |
 | --- | --- |
-| `hostpage show/<columns>/<rows>/<encoders>/<rows per set> <0\|1>` | a surface shows (1) or no longer shows (0) the pages; with 1: choose the layout for the shape, report everything |
+| `hostpage show/<columns>/<rows>/<encoders>/<rows per set>/<default\|grid> <0\|1>` | a surface shows (1) or no longer shows (0) the pages; with 1: choose the layout (`grid`: zynthian's Grid layout, rows of 6 cells with one control set per row, the shape `6/1/6/1`; `default`: by the shape), report everything. Binary: `layout` is the high byte of the `rows_per_set` slot (HOST_PAGE_PLAN.md §3.5) |
 | `hostpage cell/<c>/turn/<travel\|detent>/<normal\|fine>/<epoch> <delta>` | turn a cell (the host's value math: `detent` one encoder step, `travel` delta/127 of the range); drop it if the epoch is not the current one |
 | `hostpage cell/<c>/press/<epoch> <0\|1>` | press / release: a toggle switches, a trigger fires, a list steps, a continuous cell is selected (with its set and row) |
 | `hostpage cell/<c>/touch/<epoch> <0\|1>`, `hostpage cell/<c>/reset/<epoch>` | the touch of the cell; its default value |

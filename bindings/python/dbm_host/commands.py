@@ -552,7 +552,7 @@ class CommandHandler:
         pages = self.host_page_view
         id_ = view.h[0]
         if id_ == Cmd.HOST_PAGE_SHOW:
-            pages.show(view.columns, view.value, self.reporter.forget_host_page)
+            pages.show(view.columns, view.layout, view.value, self.reporter.forget_host_page)
         elif id_ == Cmd.HOST_PAGE_CELL_TURN:
             pages.turn(view.cell, view.epoch, view.unit, view.resolution == protocol.Resolution.FINE, view.value)
         elif id_ == Cmd.HOST_PAGE_CELL_PRESS:

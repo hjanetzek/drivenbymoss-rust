@@ -272,8 +272,8 @@ class Mk2MappingTest(unittest.TestCase):
         controls = layout.build_controls("mk2")
         # The keys of the template controls (the old drawing's order), the arrows under BROWSE last
         self.assertEqual([c.template for c in controls[:8]], ["Control", "Step", "Browse", "Sampling", "All", "AutoWrite", "Button1", "Knob1"])
-        self.assertEqual([(c.label, c.template) for c in controls[-2:]], [("◂", ""), ("▸", "")])
-        self.assertEqual(len({c.template for c in controls if c.template}), 70)
+        self.assertEqual([(c.label, c.template) for c in controls[-2:]], [("◂", "PageLeft"), ("▸", "PageRight")])
+        self.assertEqual(len({c.template for c in controls if c.template}), 72)
         # The pads are square, Pad1 at the bottom left
         pads = {c.template: c for c in controls if c.kind == "pad"}
         self.assertAlmostEqual(pads["Pad1"].w, pads["Pad1"].h)

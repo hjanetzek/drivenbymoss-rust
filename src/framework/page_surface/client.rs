@@ -521,7 +521,14 @@ impl SurfaceClient {
         self.mapping.encoders.get(index).map(|f| f.resolve(self.model()))
     }
 
-    /// The slot of the active row in a column.
+    /// The column of the active row which an encoder turns, `None` if it turns no cell.
+    pub fn encoder_column(&self, index: usize) -> Option<usize> {
+        match self.encoder_function(index)? {
+            EncoderFunction::RowSlot(column) => Some(column),
+            _ => None,
+        }
+    }
+
     /// Assign the active row's cell in `column` to slot `slot` of the source's remote control
     /// page (e.g. Select + a strip touch on the JAM); the name of the cell for a notification
     /// (empty for an empty cell, which clears the slot), `None` without such a cell.
@@ -535,6 +542,7 @@ impl SurfaceClient {
         Some(name)
     }
 
+    /// The slot of the active row in a column.
     fn row_slot(&self, column: usize) -> Option<usize> {
         let model = self.model();
         model.slot_id(model.active_row, column)
@@ -548,7 +556,7 @@ impl SurfaceClient {
         }
         if let Some(EncoderFunction::RowSlot(column)) = self.encoder_function(index) {
             if let Some(id) = self.row_slot(column) {
-                if self.mapping.touch_encoders && self.model().slot(id).is_some_and(|s| s.kind.is_turnable()) {
+                if self.mapping.touch_encoders && self.model().slot(id).is_some_and(|s| s.kind.is_turnable() && s.enabled) {
                     self.send(Input::SlotTouch { id, on: touched });
                 }
             }
@@ -600,6 +608,18 @@ impl SurfaceClient {
         if delta != 0 && self.model().selected_slot.is_some() {
             self.send(Input::SelectedTurn { delta, fine, unit: TurnUnit::Detent });
         }
+    }
+
+    /// The kind of the slot an encoder turns (the active row's cell or the selected one), `None`
+    /// without one.
+    pub fn encoder_slot_kind(&self, index: usize) -> Option<super::SlotKind> {
+        let model = self.model();
+        let id = match self.encoder_function(index)? {
+            EncoderFunction::RowSlot(column) => self.row_slot(column)?,
+            EncoderFunction::Selected { .. } => model.selected_slot?,
+            _ => return None,
+        };
+        model.slot(id).map(|slot| slot.kind)
     }
 
     /// The value of an encoder for its LEDs (0..127), `None` if it has nothing.

@@ -23,7 +23,7 @@ use drivenbymoss::framework::ctx::Ctx;
 use drivenbymoss::framework::ids::{Modes, Views};
 use drivenbymoss::framework::page_surface::view::palette_index;
 use drivenbymoss::framework::surface_link::{LinkState, Rgb, SlotKind};
-use drivenbymoss::protocol::{Chan, Cmd, ValueOp};
+use drivenbymoss::protocol::{Chan, Cmd, HostPageLayout, ValueOp};
 
 static SERIAL: Mutex<()> = Mutex::new(());
 
@@ -857,8 +857,9 @@ fn jam_slot_roles() {
     assert_eq!(palette_index_for_role(ctx, Rgb::new(0, 0, 0), ColorRole::Normal), 0, "black is off");
 }
 
-/// The host page strips use the host source with the Electra there too; Select + CONTROL from them
-/// goes host pages → Electra pages → off (back to the strips); `Shown` follows.
+/// The host page strips use their own client on the host source (the Grid layout) with the Electra
+/// there too; Select + CONTROL from them goes host pages → Electra pages → off (back to the
+/// strips); `Shown` follows: the strips' off before the full surface's on and back.
 #[test]
 fn host_page_strips_with_the_electra() {
     let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
@@ -866,45 +867,47 @@ fn host_page_strips_with_the_electra() {
     rig.start_electra(INFO);
     rig.start_jam_on(true);
     let client = jam_surface::client(rig.jam_ctx());
+    let strips = jam_surface::strips_client(rig.jam_ctx());
     assert_eq!(client.borrow().source_state(0), LinkState::Attached);
     assert_eq!(client.borrow().source_state(jam_surface::HOST_SOURCE), LinkState::Attached);
-    let host_shows = |rig: &Rig| -> Vec<bool> {
-        rig.jam_backend().take_calls().commands().filter_map(|c| if let Cmd::HostPageShow { value, .. } = c { Some(value) } else { None }).collect()
+    assert!(strips.borrow().is_attached());
+    let host_shows = |rig: &Rig| -> Vec<(HostPageLayout, bool)> {
+        rig.jam_backend().take_calls().commands().filter_map(|c| if let Cmd::HostPageShow { layout, value, .. } = c { Some((layout, value)) } else { None }).collect()
     };
     host_shows(&rig);
 
-    // CONTROL twice: the strips on the host source, the Electra not shown
+    // CONTROL twice: the strips on the host's Grid layout, the full surface not shown
     rig.jam_press(JAM_CONTROL);
     rig.jam_press(JAM_CONTROL);
     rig.advance(60);
     assert!(rig.jam_ctx().modes.is_active(Modes::HostStrips));
-    assert_eq!((client.borrow().current_source(), client.borrow().is_shown()), (jam_surface::HOST_SOURCE, true));
-    assert_eq!(host_shows(&rig), [true]);
+    assert_eq!((strips.borrow().is_shown(), client.borrow().is_shown()), (true, false));
+    assert_eq!(host_shows(&rig), [(HostPageLayout::Grid, true)]);
 
-    // Select + CONTROL: the full surface with the host source
+    // Select + CONTROL: the full surface with the host source (its Default layout)
     rig.toggle_surface();
     rig.advance(30);
     assert!(jam_surface::is_active(rig.jam_ctx()));
     assert_eq!(client.borrow().current_source(), jam_surface::HOST_SOURCE);
-    assert!(host_shows(&rig).is_empty());
+    assert_eq!(host_shows(&rig), [(HostPageLayout::Grid, false), (HostPageLayout::Default, true)]);
     // Then the Electra: the host is no longer shown
     rig.toggle_surface();
     rig.advance(30);
     assert_eq!(client.borrow().current_source(), 0);
-    assert_eq!(host_shows(&rig), [false]);
+    assert_eq!(host_shows(&rig), [(HostPageLayout::Default, false)]);
     assert!(notified(rig.jam_app(), "Surface: Electra One"));
     // Then off: the strips on the host again
     rig.toggle_surface();
     rig.advance(30);
     assert!(!jam_surface::is_active(rig.jam_ctx()));
     assert!(rig.jam_ctx().modes.is_active(Modes::HostStrips));
-    assert_eq!((client.borrow().current_source(), client.borrow().is_shown()), (jam_surface::HOST_SOURCE, true));
-    assert_eq!(host_shows(&rig), [true]);
+    assert_eq!((strips.borrow().is_shown(), client.borrow().is_shown()), (true, false));
+    assert_eq!(host_shows(&rig), [(HostPageLayout::Grid, true)]);
 
     // Without the strips Select + CONTROL starts with the Electra (as before)
     rig.jam_press(JAM_LEVEL);
     rig.advance(30);
-    assert_eq!(host_shows(&rig), [false]);
+    assert_eq!(host_shows(&rig), [(HostPageLayout::Grid, false)]);
     rig.toggle_surface();
     assert_eq!(client.borrow().current_source(), 0);
 }

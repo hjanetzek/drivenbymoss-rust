@@ -67,8 +67,8 @@ def _mk2() -> list[Control]:
     """The Mk2 as in a top view photo of the device (1864 × 1521 px, about 0.172 mm per pixel: the
     device is 32 cm wide; the logo strip above the buttons cut off): `px(cx, cy, w, h)` places a
     control by its centre and size in the photo's pixels. The controls are created in the same
-    order as before (their keys); the arrows under BROWSE (not in the template, they send nothing
-    in the MIDI mode) come last."""
+    order as before (their keys); the arrows under BROWSE (not in NI's template: dbm-nihost sends
+    them as PAGE LEFT / RIGHT) come last."""
     c: list[Control] = []
     scale = 0.172
 
@@ -128,9 +128,10 @@ def _mk2() -> list[Control]:
         row, col = divmod(n, 4)
         c.append(Control("pad", f"{n + 1}", *px((1038, 1250, 1461, 1672.5)[col], (1370, 1157.5, 947.5, 734)[row], 165, 165),
                          template=f"Pad{n + 1}", rgb=True))
-    # The arrows under BROWSE: they send nothing in the MIDI mode (dbm-nihost: not in the template)
-    button("◂", "", px(left, 326.5, 111, 69))
-    button("▸", "", px(right, 326.5, 111, 69))
+    # The arrows under BROWSE, next to the displays: not in NI's template, dbm-nihost sends them as
+    # PAGE LEFT / RIGHT (device.EXTRA)
+    button("◂", "PageLeft", px(left, 326.5, 111, 69), help_label="Page ◂")
+    button("▸", "PageRight", px(right, 326.5, 111, 69), help_label="Page ▸")
     return c
 
 

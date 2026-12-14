@@ -85,6 +85,7 @@ fn domains() -> Vec<(&'static str, Vec<(String, u16)>)> {
         ("DeviceAction", of(DeviceAction::ALL, |v| v as u16)),
         ("TurnUnit", of(TurnUnit::ALL, |v| v as u16)),
         ("PageEnd", of(PageEnd::ALL, |v| v as u16)),
+        ("HostPageLayout", of(HostPageLayout::ALL, |v| v as u16)),
         ("ControllerViewKind", of(ControllerViewKind::ALL, |v| v as u16)),
         ("Resolution", of(Resolution::ALL, |v| v as u16)),
         ("NavigatorTarget", of(NavigatorTarget::ALL, |v| v as u16)),

@@ -3368,7 +3368,7 @@ struct GrooveParam
     uint8_t op () const { return this->record.op (); }
 };
 
-/** hostpage show/{columns}/{rows}/{encoders}/{rows_per_set} */
+/** hostpage show/{columns}/{rows}/{encoders}/{rows_per_set}/{layout} */
 struct HostPageShow
 {
     static constexpr Cmd id = Cmd::HostPageShow;
@@ -3376,7 +3376,8 @@ struct HostPageShow
     uint16_t columns () const { return this->record.idx (0); }
     uint16_t rows () const { return this->record.idx (1); }
     uint16_t encoders () const { return this->record.idx (2); }
-    uint16_t rows_per_set () const { return this->record.idx (3); }
+    uint16_t rows_per_set () const { return static_cast<uint16_t> ((this->record.idx (3) >> 0) & 255); }
+    uint16_t layout () const { return static_cast<uint16_t> ((this->record.idx (3) >> 8) & 255); }
     bool value () const { return this->record.boolValue (); }
     uint8_t op () const { return this->record.op (); }
 };

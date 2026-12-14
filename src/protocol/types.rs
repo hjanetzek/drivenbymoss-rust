@@ -15,6 +15,21 @@ use crate::backend::Processor;
 /// index in the binary form) and a text form (the segment in the legacy command text).
 macro_rules! domain {
     ($(#[$meta:meta])* $name:ident { $($(#[$vmeta:meta])* $variant:ident = $text:literal),* $(,)? }) => {
+        domain!(@base $(#[$meta])* $name { $($(#[$vmeta])* $variant = $text),* });
+
+        /// The number of the value.
+        impl $crate::protocol::bin::BinIdx for $name {
+            fn put(&self, idx: &mut $crate::protocol::bin::IdxOut) {
+                idx.push(*self as u16);
+            }
+
+            fn get(idx: &mut $crate::protocol::bin::IdxIn) -> Option<Self> {
+                $name::ALL.get(usize::from(idx.take()?)).copied()
+            }
+        }
+    };
+    // A domain without its binary form (a packed field implements `BinIdx` itself)
+    (@base $(#[$meta:meta])* $name:ident { $($(#[$vmeta:meta])* $variant:ident = $text:literal),* $(,)? }) => {
         $(#[$meta])*
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
         #[repr(u16)]
@@ -57,17 +72,6 @@ macro_rules! domain {
             }
         }
 
-        /// The number of the value.
-        impl $crate::protocol::bin::BinIdx for $name {
-            fn put(&self, idx: &mut $crate::protocol::bin::IdxOut) {
-                idx.push(*self as u16);
-            }
-
-            fn get(idx: &mut $crate::protocol::bin::IdxIn) -> Option<Self> {
-                $name::ALL.get(usize::from(idx.take()?)).copied()
-            }
-        }
-
         #[cfg(test)]
         impl $crate::protocol::legacy::Sample for $name {
             fn samples() -> Vec<Self> {
@@ -92,6 +96,37 @@ domain! {
     /// Which page of a host page's window `HostPagePage` selects: its first (a page list, the
     /// next page) or its last (paging back through the control sets).
     PageEnd { First = "first", Last = "last" }
+}
+
+domain! {
+    @base
+    /// The layout a surface asks for with `HostPageShow` (doc/HOST_PAGE_PLAN.md §3.7): the
+    /// host's default layout for the surface's shape, or zynthian's Grid layout (rows of 6
+    /// cells, one control set per row: the native placement of a Lua source's processor, packed
+    /// rows of 6 for the others). In the binary form the high byte of the slot of the `u8`
+    /// before it (`rows_per_set`), so that `HostPageShow` keeps its four index slots.
+    HostPageLayout { Default = "default", Grid = "grid" }
+}
+
+/// The bits of the slot below a [`HostPageLayout`].
+const HOST_PAGE_LAYOUT_SHIFT: u8 = 8;
+
+impl super::bin::BinIdx for HostPageLayout {
+    const SLOTS: &'static [&'static str] = &[];
+
+    fn put(&self, idx: &mut super::bin::IdxOut) {
+        idx.or_last((*self as u16) << HOST_PAGE_LAYOUT_SHIFT);
+    }
+
+    fn get(idx: &mut super::bin::IdxIn) -> Option<Self> {
+        HostPageLayout::ALL.get(usize::from(idx.last()? >> HOST_PAGE_LAYOUT_SHIFT)).copied()
+    }
+
+    fn describe(field: &'static str, slots: &mut Vec<super::bin::IdxSlot>) {
+        if let Some(slot) = slots.last_mut() {
+            slot.push(super::bin::IdxPart { name: field.to_string(), shift: HOST_PAGE_LAYOUT_SHIFT, bits: 16 - HOST_PAGE_LAYOUT_SHIFT, signed: false });
+        }
+    }
 }
 
 domain! {

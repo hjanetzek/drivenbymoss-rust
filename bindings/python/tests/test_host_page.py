@@ -72,7 +72,7 @@ class ViewTest(unittest.TestCase):
         daw = daw_with_pages()
         view = HostPageView(daw.host_pages)
         self.assertEqual(self.report(view), {}, "nothing while not shown")
-        view.show(8, True, lambda: None)
+        view.show(8, protocol.HostPageLayout.DEFAULT, True, lambda: None)
         out = self.report(view)
         self.assertEqual((out[M.HOST_PAGE_COLUMNS], out[M.HOST_PAGE_ROWS], out[M.HOST_PAGE_COUNT]), (8, 6, 2))
         self.assertEqual(out[M.HOST_PAGE_TITLE], "Host · Synth")
@@ -116,9 +116,53 @@ class ViewTest(unittest.TestCase):
         self.assertEqual(view.dropped, 1)
 
         # A narrow surface: one page a row (grid4x6)
-        view.show(6, True, lambda: None)
+        view.show(6, protocol.HostPageLayout.DEFAULT, True, lambda: None)
         out = self.report(view)
         self.assertEqual(out[M.HOST_PAGE_COLUMNS], 4)
+
+    def test_grid_layout(self):
+        daw = daw_with_pages()
+        pages = daw.host_pages
+        view = HostPageView(pages)
+        view.show(6, protocol.HostPageLayout.GRID, True, lambda: None)
+        out = self.report(view)
+        # The Chain section: one row of 4 (Mixer), page "Chain"; Helm: 38 controllers in 7 rows,
+        # pages "Helm 1" (6 rows) and "Helm 2"; Reverb: 6 controllers in one row
+        self.assertEqual((out[M.HOST_PAGE_COLUMNS], out[M.HOST_PAGE_COUNT]), (6, 4))
+        self.assertEqual([out[M.HOST_PAGE_NAME | p << 16] for p in range(4)], ["Chain", "Helm 1", "Helm 2", "Reverb"])
+        self.assertEqual((out[M.HOST_SET_COUNT], out[M.HOST_SET_NAME], out[M.HOST_SET_SELECTED], out[M.HOST_PAGE_ROW]), (1, "Chain", 0, 0))
+        self.assertEqual([out[M.HOST_CELL_NAME | c << 16] for c in range(6)], ["Level", "Balance", "Mute", "Solo", "", ""])
+        self.assertEqual(out[M.HOST_CELL_SELECTED], 0)
+        # The Helm page: rows of 6 across Helm's zynthian pages, one set per row
+        view.select_window(1)
+        out = self.report(view)
+        self.assertEqual((out[M.HOST_PAGE_SELECTED], out[M.HOST_SET_COUNT], out[M.HOST_SET_SELECTED]), (1, 6, 0))
+        self.assertEqual([out[M.HOST_SET_NAME | r << 16] for r in range(2)], ["Helm 1", "Helm 2"])
+        self.assertEqual([out[M.HOST_CELL_NAME | c << 16] for c in range(6, 12)], ["Tune", "Volume", "Cutoff", "Resonance", "Drive", "Style"])
+        self.assertEqual([out[M.HOST_CELL_SET | c << 16] for c in (0, 6, 35)], [0, 1, 5])
+        epoch = out[M.HOST_PAGE_EPOCH]
+        # A row (set) selects its first controller on the screen; a turn of cell 7 (Volume of Osc 2)
+        view.select_set(1)
+        self.assertEqual((pages.screen.page, pages.screen.slot), (2, 2))
+        out = self.report(view)
+        self.assertEqual((out[M.HOST_SET_SELECTED], out[M.HOST_PAGE_ROW], out[M.HOST_CELL_SELECTED]), (1, 1, 6))
+        volume = pages.pages()[2][1].controls[3]
+        view.turn(7, epoch, protocol.TurnUnit.DETENT, False, 10)
+        self.assertEqual(volume.text, "80 %")
+        view.press(9, epoch, True)
+        self.assertEqual((pages.screen.page, pages.screen.slot), (3, 1))
+        # The previous page on its last row; the next page on its first
+        view.select_window(0, last=True)
+        self.assertEqual(self.report(view)[M.HOST_PAGE_SELECTED], 0)
+        view.select_window(2, last=True)
+        out = self.report(view)
+        self.assertEqual((out[M.HOST_PAGE_SELECTED], out[M.HOST_SET_COUNT], out[M.HOST_SET_SELECTED]), (2, 1, 0))
+        view.select_window(1, last=True)
+        out = self.report(view)
+        self.assertEqual((out[M.HOST_PAGE_SELECTED], out[M.HOST_SET_SELECTED]), (1, 5))
+        # Back to the default layout: a new epoch
+        view.show(8, protocol.HostPageLayout.DEFAULT, True, lambda: None)
+        self.assertNotEqual(self.report(view)[M.HOST_PAGE_EPOCH], epoch)
 
 
 class EndToEndTest(unittest.TestCase):
@@ -158,7 +202,7 @@ class EndToEndTest(unittest.TestCase):
             self.cc(control, value)
         self.bridge.advance(200)
         self.assertIn("Surface: Host", self.bridge.notifications)
-        self.assertEqual(self.host_commands(), [("show/8/6/8/1", 1)])
+        self.assertEqual(self.host_commands(), [("show/8/6/8/1/default", 1)])
         # The screen's page 0 (Mixer) is the active set: its cells at the full level, Osc 1's a
         # level lower (NI's palette: the levels of a hue are consecutive); the selected cell
         # (Level) pale
@@ -200,6 +244,41 @@ class EndToEndTest(unittest.TestCase):
         self.cc(93, 0)
         self.bridge.advance(100)
         self.assertEqual(pages.screen.page, 12)
+        self.assertEqual(self.bridge.core_errors(), [])
+
+    def test_host_page_strips_in_the_grid_layout(self):
+        pages = self.daw.host_pages
+        self.bridge.commands.log.clear()
+        # CONTROL twice: the device parameters, then the host page strips (the Grid layout)
+        for _ in range(2):
+            self.cc(39, 127)
+            self.cc(39, 0)
+            self.bridge.advance(60)
+        self.bridge.advance(100)
+        self.assertEqual(self.host_commands(), [("show/6/1/6/1/grid", 1)])
+        # Strip 2 is column 0 of the active row: the Chain's Level
+        level = pages.pages()[0][1].controls[0]
+        before = level.value
+        self.cc(21, 127)
+        for position in (30, 60, 90):
+            self.cc(9, position)
+            self.bridge.advance(30)
+        self.cc(21, 0)
+        self.bridge.advance(100)
+        self.assertGreater(level.value, before)
+        self.host_commands()
+        # The encoder: the next row is Helm's first page (the Chain has one row), then its next row
+        for _ in range(2):
+            self.cc(57, 1)
+            self.bridge.advance(100)
+        self.assertEqual(self.host_commands(), [("page/first", 1), ("set", 1)])
+        self.assertEqual((pages.screen.page, pages.screen.slot), (2, 2))
+        # Back twice: the first row of Helm, then the Chain's last row
+        for _ in range(2):
+            self.cc(57, 127)
+            self.bridge.advance(100)
+        self.assertEqual(self.host_commands(), [("set", 0), ("page/last", 0)])
+        self.assertEqual((pages.screen.page, pages.screen.slot), (0, 0))
         self.assertEqual(self.bridge.core_errors(), [])
 
 

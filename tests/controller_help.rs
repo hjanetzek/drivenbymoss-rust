@@ -290,9 +290,11 @@ fn mk2_the_first_call_has_the_rows_knobs_and_pads() {
     assert!(short(&entries, "grid").starts_with("Play"), "{}", short(&entries, "grid"));
     assert_eq!(short(&entries, "@mode"), "Volume");
     // The Mk3's buttons, which the Mk2 doesn't have: no boxes
-    for id in ["Accent", "PageLeft", "F1", "Crossfader"] {
+    for id in ["Accent", "F1", "Crossfader"] {
         assert!(!entries.contains_key(id), "{id}");
     }
+    // The arrows next to the displays (PAGE LEFT / RIGHT, sent by dbm-nihost)
+    assert_eq!(short(&entries, "PageLeft"), "The previous clip slot of the selected track (Shift: page left)");
 }
 
 #[test]

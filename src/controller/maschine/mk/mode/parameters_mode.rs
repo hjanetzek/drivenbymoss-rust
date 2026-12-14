@@ -2,9 +2,13 @@
 // (c) 2017-2026
 // Licensed under LGPLv3 - http://www.gnu.org/licenses/lgpl-3.0.txt
 
-//! Edit the parameters of the cursor device (former `MaschineParametersMode`).
+//! Edit the parameters of the cursor device (former `MaschineParametersMode`). On the Mk2 with a
+//! host which has pages (`hostPages`, not in the Java version) the mode drives the host's pages in
+//! its Grid layout instead ([`HostGrid`], doc/HOST_PAGE_PLAN.md §5.2).
 
+use super::host_grid::HostGrid;
 use super::{shorten_and_fix_ascii, with_display, TouchStates, MAIN_ENCODER};
+use crate::framework::page_surface::client::SharedClient;
 use crate::controller::maschine::core::maschine::Maschine;
 use crate::controller::maschine::mk::surface::maschine;
 use crate::daw::events::ParameterBankId;
@@ -34,16 +38,43 @@ fn touch_index(index: usize) -> usize {
 pub struct MaschineParametersMode {
     inner: SelectedDeviceMode,
     touch: TouchStates,
+    /// The host's pages in the Grid layout (the Mk2): used while the host has them.
+    host_grid: Option<HostGrid>,
+    /// True while the knobs are taken from the device parameters for the host grid.
+    host_bound: bool,
 }
 
 impl MaschineParametersMode {
-    pub fn new(ctx: &Ctx, has_mcu_display: bool) -> Self {
+    pub fn new(ctx: &Ctx, has_mcu_display: bool, host_grid: Option<SharedClient>) -> Self {
         let knobs = if has_mcu_display { default_knob_ids() } else { Vec::new() };
         let mut inner = SelectedDeviceMode::new(ctx, knobs).with_alternative_function(never);
         if has_mcu_display {
             inner.base.set_parameter_provider(ctx, provider(BankParameterProvider::new(ctx, ParameterBankId::CursorDevice)));
         }
-        MaschineParametersMode { inner, touch: TouchStates::default() }
+        MaschineParametersMode { inner, touch: TouchStates::default(), host_grid: host_grid.map(HostGrid::new), host_bound: false }
+    }
+
+    /// The host grid while the host has pages.
+    pub fn host_grid(&self) -> Option<&HostGrid> {
+        self.host_grid.as_ref().filter(|grid| grid.is_active())
+    }
+
+    fn host_grid_mut(&mut self) -> Option<&mut HostGrid> {
+        self.host_grid.as_mut().filter(|grid| grid.is_active())
+    }
+
+    /// The knobs go to the host grid while the host has pages (their parameter bindings are
+    /// removed, else the knobs change the device parameters past the mode), else back to the
+    /// device parameters.
+    fn sync_binding(&mut self, ctx: &mut Ctx) {
+        let host = self.host_grid().is_some();
+        if host {
+            // Every time: a provider change of the device mode may bind them again
+            self.inner.base.binding.unbind_controls(ctx);
+        } else if self.host_bound {
+            self.inner.base.binding.bind_controls(ctx);
+        }
+        self.host_bound = host;
     }
 
     pub fn select_parameter(&mut self, index: i32) {
@@ -61,12 +92,39 @@ impl MaschineParametersMode {
 
 impl Mode for MaschineParametersMode {
     // SelectedDeviceMode
-    crate::forward_mode!(inner => name, on_activate, on_deactivate, on_knob_value, knob_value,
-        select_item);
+    crate::forward_mode!(inner => name, knob_value, select_item);
+
+    fn on_activate(&mut self, ctx: &mut Ctx) {
+        self.inner.on_activate(ctx);
+        self.host_bound = false;
+        self.sync_binding(ctx);
+    }
+
+    fn on_deactivate(&mut self, ctx: &mut Ctx) {
+        self.inner.on_deactivate(ctx);
+        self.host_bound = false;
+    }
+
+    fn on_knob_value(&mut self, ctx: &mut Ctx, index: usize, value: i32) {
+        match self.host_grid_mut() {
+            Some(grid) => grid.on_knob_value(ctx, index, value),
+            None => self.inner.on_knob_value(ctx, index, value),
+        }
+    }
 
     fn on_knob_touch(&mut self, ctx: &mut Ctx, index: usize, is_touched: bool) {
         self.touch.set(index, is_touched);
-        self.inner.on_knob_touch(ctx, touch_index(index), is_touched);
+        match self.host_grid_mut() {
+            Some(grid) => grid.on_knob_touch(index, is_touched),
+            None => self.inner.on_knob_touch(ctx, touch_index(index), is_touched),
+        }
+    }
+
+    fn selected_item_name(&self, ctx: &Ctx) -> Option<String> {
+        match self.host_grid() {
+            Some(grid) => grid.selected_item_name(),
+            None => self.inner.selected_item_name(ctx),
+        }
     }
 
     fn is_any_knob_touched(&self) -> bool {
@@ -74,6 +132,11 @@ impl Mode for MaschineParametersMode {
     }
 
     fn update_display(&mut self, ctx: &mut Ctx) {
+        self.sync_binding(ctx);
+        if let Some(grid) = self.host_grid_mut() {
+            grid.update_display(ctx);
+            return;
+        }
         let device = ctx.model.cursor_device();
         if !device.does_exist() {
             ctx.notify("Please select a device...");
@@ -103,6 +166,10 @@ impl Mode for MaschineParametersMode {
     }
 
     fn select_previous_item(&mut self, ctx: &mut Ctx) {
+        if let Some(grid) = self.host_grid_mut() {
+            grid.select_previous_item();
+            return;
+        }
         if Self::is_studio_track_combination(ctx) {
             ctx.model.cursor_device_mut().select_previous();
             notify_selected_device(ctx);
@@ -118,6 +185,10 @@ impl Mode for MaschineParametersMode {
     }
 
     fn select_next_item(&mut self, ctx: &mut Ctx) {
+        if let Some(grid) = self.host_grid_mut() {
+            grid.select_next_item();
+            return;
+        }
         if Self::is_studio_track_combination(ctx) {
             ctx.model.cursor_device_mut().select_next();
             notify_selected_device(ctx);
@@ -133,28 +204,48 @@ impl Mode for MaschineParametersMode {
     }
 
     fn select_previous_item_page(&mut self, ctx: &mut Ctx) {
+        if let Some(grid) = self.host_grid_mut() {
+            grid.select_previous_item_page();
+            return;
+        }
         self.inner.select_previous_item(ctx);
         notify_selected_parameter_page(ctx);
     }
 
     fn select_next_item_page(&mut self, ctx: &mut Ctx) {
+        if let Some(grid) = self.host_grid_mut() {
+            grid.select_next_item_page();
+            return;
+        }
         self.inner.select_next_item(ctx);
         notify_selected_parameter_page(ctx);
     }
 
     fn has_previous_item(&self, ctx: &Ctx) -> bool {
+        if let Some(grid) = self.host_grid() {
+            return grid.has_previous_item();
+        }
         self.selected_parameter() > 0 || self.inner.has_previous_item(ctx)
     }
 
     fn has_next_item(&self, ctx: &Ctx) -> bool {
+        if let Some(grid) = self.host_grid() {
+            return grid.has_next_item();
+        }
         self.selected_parameter() < 7 || self.inner.has_next_item(ctx)
     }
 
     fn has_previous_item_page(&self, ctx: &Ctx) -> bool {
+        if let Some(grid) = self.host_grid() {
+            return grid.has_previous_item_page();
+        }
         self.inner.has_previous_item(ctx)
     }
 
     fn has_next_item_page(&self, ctx: &Ctx) -> bool {
+        if let Some(grid) = self.host_grid() {
+            return grid.has_next_item_page();
+        }
         self.inner.has_next_item(ctx)
     }
 

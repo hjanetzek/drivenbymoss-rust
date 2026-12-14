@@ -12,6 +12,7 @@
 pub mod browse;
 pub mod drum_configuration;
 pub mod edit_note;
+pub mod host_grid;
 pub mod note_repeat;
 pub mod parameters_mode;
 pub mod play_configuration;

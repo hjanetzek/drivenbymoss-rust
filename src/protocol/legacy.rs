@@ -184,6 +184,16 @@ impl Field for usize {
     }
 }
 
+impl Field for u8 {
+    fn write(&self, w: &mut PathWriter) {
+        w.seg(self);
+    }
+
+    fn read(processor: Processor, r: &mut PathReader<'_>) -> Option<Self> {
+        usize::read(processor, r).and_then(|v| u8::try_from(v).ok())
+    }
+}
+
 /// A processor as a segment, e.g. `bank track` or `browser replace/drum/pad/36`.
 impl Field for Processor {
     fn write(&self, w: &mut PathWriter) {
@@ -340,6 +350,13 @@ impl Sample for i32 {
 impl Sample for usize {
     fn samples() -> Vec<Self> {
         vec![2, 0, 7]
+    }
+}
+
+#[cfg(test)]
+impl Sample for u8 {
+    fn samples() -> Vec<Self> {
+        vec![2, 0, 255]
     }
 }
 

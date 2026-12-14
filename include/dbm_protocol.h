@@ -15,7 +15,7 @@
 
 #define DBM_PROTOCOL_VERSION_MAJOR 1
 #define DBM_PROTOCOL_VERSION_MINOR 0
-#define DBM_PROTOCOL_HASH 0xf8748b86fdcf4eaeULL
+#define DBM_PROTOCOL_HASH 0x280b01ec006dae8eULL
 #define DBM_HEADER_SIZE 8
 #define DBM_RECORD_SIZE 24
 
@@ -264,6 +264,13 @@ enum DbmPageEnd
 {
     DBM_PAGE_END_FIRST = 0,
     DBM_PAGE_END_LAST = 1,
+};
+
+/* HostPageLayout */
+enum DbmHostPageLayout
+{
+    DBM_HOST_PAGE_LAYOUT_DEFAULT = 0,
+    DBM_HOST_PAGE_LAYOUT_GRID = 1,
 };
 
 /* ControllerViewKind */
@@ -1342,7 +1349,7 @@ enum DbmCmdId
     DBM_CMD_GROOVE_AMOUNT = 0x8B11,
     /* groove {param}; idx: param; f64 */
     DBM_CMD_GROOVE_PARAM = 0x8B12,
-    /* hostpage show/{columns}/{rows}/{encoders}/{rows_per_set}; idx: columns, rows, encoders, rows_per_set; bool */
+    /* hostpage show/{columns}/{rows}/{encoders}/{rows_per_set}/{layout}; idx: columns, rows, encoders, rows_per_set|layout<<8; bool */
     DBM_CMD_HOST_PAGE_SHOW = 0x8C01,
     /* hostpage cell/{cell}/turn/{unit}/{resolution}/{epoch}; idx: cell, epoch, unit, resolution; i32 */
     DBM_CMD_HOST_PAGE_CELL_TURN = 0x8C02,

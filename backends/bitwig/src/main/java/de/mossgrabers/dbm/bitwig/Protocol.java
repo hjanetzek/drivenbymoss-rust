@@ -33,7 +33,7 @@ public final class Protocol
 {
     public static final int  VERSION_MAJOR = 1;
     public static final int  VERSION_MINOR = 0;
-    public static final long HASH          = 0xf8748b86fdcf4eaeL;
+    public static final long HASH          = 0x280b01ec006dae8eL;
     public static final int  HEADER_SIZE   = 8;
     public static final int  RECORD_SIZE   = 24;
 
@@ -432,6 +432,20 @@ public final class Protocol
 
 
         private PageEnd ()
+        {
+            // Constants only
+        }
+    }
+
+
+    /** The domain HostPageLayout. */
+    public static final class HostPageLayout
+    {
+        public static final int DEFAULT = 0;
+        public static final int GRID = 1;
+
+
+        private HostPageLayout ()
         {
             // Constants only
         }
@@ -1850,8 +1864,8 @@ public final class Protocol
         GROOVE_AMOUNT(0x8B11, "GrooveAmount", "groove amount", "", 3, "value_op"),
         /** groove {param} */
         GROOVE_PARAM(0x8B12, "GrooveParam", "groove {param}", "param", 3, "value_op"),
-        /** hostpage show/{columns}/{rows}/{encoders}/{rows_per_set} */
-        HOST_PAGE_SHOW(0x8C01, "HostPageShow", "hostpage show/{columns}/{rows}/{encoders}/{rows_per_set}", "columns,rows,encoders,rows_per_set", 1, "bool"),
+        /** hostpage show/{columns}/{rows}/{encoders}/{rows_per_set}/{layout} */
+        HOST_PAGE_SHOW(0x8C01, "HostPageShow", "hostpage show/{columns}/{rows}/{encoders}/{rows_per_set}/{layout}", "columns,rows,encoders,rows_per_set|layout", 1, "bool"),
         /** hostpage cell/{cell}/turn/{unit}/{resolution}/{epoch} */
         HOST_PAGE_CELL_TURN(0x8C02, "HostPageCellTurn", "hostpage cell/{cell}/turn/{unit}/{resolution}/{epoch}", "cell,epoch,unit,resolution", 2, "i32"),
         /** hostpage cell/{cell}/press/{epoch} */
@@ -2976,8 +2990,19 @@ public final class Protocol
         {
             return switch (this.id ())
             {
-                case 0x8C01 -> this.idx (3);
+                case 0x8C01 -> this.idx (3) >> 0 & 255;
                 default -> throw new IllegalStateException ("No field rows_per_set in the command " + Integer.toHexString (this.id ()));
+            };
+        }
+
+
+        /** @return The index field "layout" of the command */
+        public int layout ()
+        {
+            return switch (this.id ())
+            {
+                case 0x8C01 -> this.idx (3) >> 8 & 255;
+                default -> throw new IllegalStateException ("No field layout in the command " + Integer.toHexString (this.id ()));
             };
         }
 

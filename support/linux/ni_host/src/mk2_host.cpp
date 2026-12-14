@@ -59,6 +59,12 @@ namespace dbm::nihost
             { B::Mute, "Mute", L::LedMute },
         };
 
+        // The two buttons next to the displays (< >) are not in NI's template (NI's driver keeps
+        // them): sent with the CCs of PAGE LEFT / RIGHT of the DrivenByMoss template of the Mk3
+        // (MaschineControlSurface.PAGE_LEFT / PAGE_RIGHT), lit by the same CCs.
+        const TemplateControl pageLeft{ "PageLeft", Direction::Input, MessageKind::Cc, 0, 110, false, 127, 0 };
+        const TemplateControl pageRight{ "PageRight", Direction::Input, MessageKind::Cc, 0, 111, false, 127, 0 };
+
         const TemplateControl& control( const std::string& id, Direction direction = Direction::Input )
         {
             const TemplateControl* c = findControl( templates::mk2, id.c_str(), direction );
@@ -94,6 +100,8 @@ namespace dbm::nihost
         for( const ButtonInfo& info : buttonInfos )
             if( info.id != nullptr )
                 this->buttonControls[(size_t)info.button] = &control( info.id );
+        this->buttonControls[(size_t)B::BrowseLeft]  = &pageLeft;
+        this->buttonControls[(size_t)B::BrowseRight] = &pageRight;
         for( int i = 0; i < 8; i++ )
         {
             this->buttonControls[(size_t)( B::Display1 + i )] = &control( "Button" + std::to_string( i + 1 ) );

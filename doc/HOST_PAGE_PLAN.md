@@ -289,7 +289,7 @@ cycles through them".
 
   | Input | Cmd |
   | --- | --- |
-  | `Shown { on }` | `HostPageShow { columns, rows, encoders, rows_per_set } on` (the surface's shape) |
+  | `Shown { on }` | `HostPageShow { columns, rows, encoders, rows_per_set, layout } on` (the surface's shape and layout: `default` for `HostSource::new`, `grid` for `HostSource::grid`) |
   | `SlotTurn` | `HostPageCellTurn { cell, epoch, unit, resolution } delta` |
   | `SelectedTurn` | the same for the selected cell |
   | `SlotPress` / `SlotRelease` | `HostPageCellPress { cell, epoch } true / false` |
@@ -348,7 +348,7 @@ Cell, set and section indices are positions in the shown page (cell = row · col
 
 | ID | Name | Text form | Value |
 | --- | --- | --- | --- |
-| 0x8C01 | `HostPageShow` | `hostpage show/{columns}/{rows}/{encoders}/{rows_per_set}` | bool |
+| 0x8C01 | `HostPageShow` | `hostpage show/{columns}/{rows}/{encoders}/{rows_per_set}/{layout}` | bool |
 | 0x8C02 | `HostPageCellTurn` | `hostpage cell/{cell}/turn/{unit}/{resolution}/{epoch}` | int delta |
 | 0x8C03 | `HostPageCellPress` | `hostpage cell/{cell}/press/{epoch}` | bool |
 | 0x8C04 | `HostPageCellTouch` | `hostpage cell/{cell}/touch/{epoch}` | bool |
@@ -358,7 +358,11 @@ Cell, set and section indices are positions in the shown page (cell = row · col
 | 0x8C08 | `HostPageSet` | `hostpage set` | int |
 | 0x8C09 | `HostPageSection` | `hostpage section` | int |
 
-`unit`: `travel` | `detent`; `resolution`: `normal` | `fine`.
+`unit`: `travel` | `detent`; `resolution`: `normal` | `fine`; `layout` (`HostPageLayout`):
+`default` | `grid` (§3.7). In the binary form `layout` is the high byte of the slot of
+`rows_per_set` (a `u8`, the low byte), so `HostPageShow` keeps the four index slots of a record;
+the bindings give both fields by name (Python: `view.rows_per_set`, `view.layout ==
+protocol.HostPageLayout.GRID`).
 
 **Value math in the host:** `detent` → one encoder step (zynthian: `zctrl.nudge(delta, fine)`, a
 list one item per click); `travel` → the normalized value moves by delta / 127 (fine: / 10), so a
@@ -381,9 +385,19 @@ parser → the source's next poll. About 1-2 ticks (30-60 ms), as the Electra pa
 ### 3.7 Layout
 
 The host lays out (zynthian has the layouts and knows its pages); `HostPageShow` carries the
-surface's shape (the JAM: 8 × 6, 8 encoders a row, 1 row per set). zynthian answers with
-`grid8x6`; a 6-column surface would get `grid4x6`, an Electra-shaped one (12 knobs in 2 rows) a
-later 2×2-block 6×6 (`docs/lv2-to-electra.md:101-108`).
+surface's shape (the JAM: 8 × 6, 8 encoders a row, 1 row per set) and the **layout** it asks for:
+
+- **`default`**: the host's layout for the shape. zynthian answers with `grid8x6`; a 6-column
+  surface would get `grid4x6`, an Electra-shaped one (12 knobs in 2 rows) a later 2×2-block 6×6
+  (`docs/lv2-to-electra.md:101-108`). The JAM's full surface (Select + CONTROL) sends it.
+- **`grid`** (2026-12-14): zynthian's **Grid layout**, for a surface which shows one row of 6
+  cells on 6 encoders (the JAM's host page strips §5.1, the Mk2's Parameters mode §5.2), shape
+  `6/1/6/1`. Rows of 6 cells: the native placement for a processor from a Lua source, the
+  controllers packed into rows of 6 for the others. **One control set per grid row** (`set` =
+  `row`), so the surface steps the rows with `HostPageSet` and reaches the next / previous page
+  with `HostPagePage {end: first | last}` (`last`: the previous page's last row). A page is a
+  group of rows (the host's choice: the reference host gives each section pages of up to 6
+  rows). Cell commands are `row · 6 + column`.
 
 ## 4. The zynthian side
 
@@ -436,12 +450,14 @@ JAM's client, in `src/controller/maschine/jam/surface_link.rs`).
 | CONTROL | with the host's pages (`hostPages`): device parameters → host page strips → device parameters (the strips take the user mode's slot; zynthian has no user parameters). Without them (Bitwig, a stock zynthian) device parameters ↔ user mode, as in Java. From another mode the last of the two (Java's `ModeMultiSelectCommand`) |
 | Select + CONTROL | always (also without the host's pages) the full surface (see Select + CONTROL below); replaces Java's project / track toggle of the user mode (the user's decision, 2026-11-26) |
 | Shift + CONTROL | with the host's pages: the host page strips on the first remote control page (`HostPageSection 0`, zynthian's "Chain Controllers"; notification "Remote Controls"); without them the device window, as before |
-| strips 1-8 | the 8 cells of the host's active row (zynthian grid8x6: two zynthian pages of 4), values and colours on the LEDs; a swipe is `HostPageCellTurn` by the travel, the touch `HostPageCellTouch`. Turning never selects: the selection stays the host's |
-| Select + strip n | `HostPageCellAssign {cell, slot: n}` (n = 0..7; the host maps 4-7 onto the next remote page) |
-| PAGE LEFT / RIGHT (`<` `>`) | the previous / next control set (zynthian's page, `HostPageSet`); at the first / last set of the page the previous / next page (`HostPagePage`), so `<` `>` walk through all of a chain's pages. zynthian's selection indicator follows the host's report |
-| Select + PAGE LEFT / RIGHT | the previous / next row (`HostPageRow`) |
+| strips 2-7 | the 6 cells of the host's active row in the **Grid layout** (§3.7, `HostPageShow 6/1/6/1/grid`), values and colours on the LEDs; a swipe is `HostPageCellTurn` by the travel (`travel`, Shift `fine`), the touch `HostPageCellTouch`. Turning never selects: the selection stays the host's |
+| strips 1 and 8 | nothing, their LEDs dark (`jam/surface_link.rs` `strips_mapping`: one `EncoderFunction` each, easy to give a function later) |
+| Select + strip n | `HostPageCellAssign {cell, slot: n}` for the strip's cell (n = 1..6 for strips 2-7; the host maps 4-7 onto the next remote page) |
+| main encoder | the previous / next row (`HostPageSet`, one set per row); at the first / last row of a page the previous page's last row (`HostPagePage {end: last}`) / the next page (`end: first`), `SurfaceClient::step_set_or_page`. Shift, Select or a temporary encoder mode (Tempo, Swing, Perform, Notes, Lock, Tune held, the browser): the encoder modes as before; the push: as before |
+| PAGE LEFT / RIGHT (`<` `>`) | the same as the main encoder: the previous / next row (set), at the ends the page, so `<` `>` walk through all of a chain's rows. zynthian's selection indicator follows the host's report |
+| Select + PAGE LEFT / RIGHT | the previous / next row within the page (`HostPageRow`) |
 | Shift + PAGE LEFT / RIGHT | metronome / loop, as before |
-| arrows, main encoder, grid, scene buttons | the grid's view and the encoder modes, unchanged |
+| arrows, grid, scene buttons | the grid's view, unchanged |
 | Select + CONTROL (from the strips) | the full surface, with the host source first, then the next sources (the Electra), then off; off returns to the strips. CONTROL on the full surface leaves it for the strips too |
 
 **Why not the arrows:** every grid view of the JAM uses them (play, chords, drum and sequencer
@@ -450,12 +466,43 @@ the view. PAGE LEFT / RIGHT belong to the mode (the device parameter pages in th
 which the strips replace. In the device parameter mode the page buttons send
 `DeviceParameterPage {dev: Device, page}` (0x851D, absolute), as before.
 
-**Shown:** one `HostPageShow` on while the full surface shows the host source or the strips are
-active, one off when neither does (`surface_link::sync`, at every transition and tick). Switching
-between the strips and the full surface on the host source sends nothing; the full surface on the
-Electra sends the host's off. A track change keeps the strips (the mode is not touched; the grid's
+**Shown:** the strips have a client of their own (`JamSurface::strips`, `HostSource::grid`): one
+`HostPageShow … grid` on while the strips are active, the full surface's `HostPageShow … default`
+on while it shows the host source, each off when it stops (`surface_link::sync`, at every
+transition and tick). Switching between the strips and the full surface sends the off of the one,
+then the on of the other (the client which no longer shows is polled first); the full surface on
+the Electra sends the host's off. A track change keeps the strips (the mode is not touched; the grid's
 view follows the track as before). Without the host's pages the strips fall back to the device
 parameters.
+
+### 5.2 The Maschine Mk2's parameters on the host grid
+
+With a host which has pages (`hostPages`) the Mk2's **Parameters** mode (`Modes::DeviceParams`,
+the 8th button above the displays) drives the host's pages in the Grid layout (§3.7) instead of
+the device parameters: `mk/mode/parameters_mode.rs` with `mk/mode/host_grid.rs` (`HostGrid`, a
+`SurfaceClient` on `HostSource::grid`, held in `MaschineExt::host_grid`, polled in
+`handle_changes`). The knobs' parameter bindings are removed meanwhile. Without the host's pages
+(Bitwig) the mode is as in Java. No mode of its own; CONTROL and the mode buttons are unchanged.
+
+| Mk2 (Parameters) | Function |
+| --- | --- |
+| encoders 2-7 | the 6 cells of the host's active row: `HostPageCellTurn` by the detents (`detent`; Shift `fine`), the touch `HostPageCellTouch` on / off. A covered place (kind 0) or a disabled cell: nothing |
+| encoders 1 and 8 | nothing (`host_grid::mapping`: one `EncoderFunction` each) |
+| main encoder | the previous / next row, at the ends of a page the previous page's last row / the next page (`step_set_or_page`, with the set count of the current page); with SCENE / PATTERN / SOLO / MUTE / Accent held or the last touched parameter on: as before |
+| ◂ ▸ next to the displays (under BROWSE; `PageLeft` / `PageRight`) | the previous / next page of the host, on its first row (`HostPagePage {end: first}`). Only with DBM's own HID driver (dbm-nihost / the in-process `libdbm_nihost`: `support/linux/ni_host/src/mk2_host.cpp` sends them as CC 110 / 111, the PAGE LEFT / RIGHT CCs of the Mk3 template; NI's driver keeps them). Without the host's pages Java's `PageCommand` (the Parameters mode: the previous / next device) |
+| ◂ ▸ under the encoder (`ArrowLeft` / `ArrowRight`) | the previous / next row as the encoder; Shift + ◂ ▸: the previous / next page (`HostPagePage`) |
+| displays | above encoders 2-7: line 1 the cell's name (the host's selected cell marked `>`), line 2 its value text (a relative cell, a Lua widget's knob: its name only); covered and disabled places blank; above encoder 1 the page name and the row (set) name, above encoder 8 their positions (`P1/2`, `R2/3`) |
+
+`HostPageShow 6/1/6/1/grid` on while the Parameters mode is active (also under a temporary mode,
+e.g. the browser), off when another mode takes the encoders.
+
+**zynthian's Grid mode** (zynthian-ui `dbm-grid`): 6 × 6 places a page, one set per row of the
+current page (the count changes per page: the row stepping reads the current page's count),
+`HostCellSet` = row (-1 below the page's rows), a spanning cell on its first column and the
+covered places kind 0 and disabled (the JAM's strips and the Mk2's encoders do nothing there, dark
+/ blank), kind 5 (relative: a Lua widget's knob, no value): the JAM's strip shows a dot in the
+middle and sends the travel, the Mk2 shows the name and sends the detents; touch on / off from
+both. Pad cells on the JAM's full surface send `HostPageCellPress` true and false for every hold.
 
 ## 6. Relation to the Electra path (brainstorm A/B/C)
 
@@ -584,7 +631,7 @@ Only after `HostPageShow` on (and until off); everything again after `HostPageSh
 | `/hostpage/exists` | bool | a chain is shown |
 | `/hostpage/title` | text | "zynthian · <chain name>" |
 | `/hostpage/epoch` | int | +1 on every change of which controller a cell holds (chain, processors, screens, window, layout) |
-| `/hostpage/columns`, `/hostpage/rows` | int | the layout chosen for the shape of `HostPageShow` (`grid8x6`: 8, 6) |
+| `/hostpage/columns`, `/hostpage/rows` | int | the layout chosen for the shape and layout of `HostPageShow` (`grid8x6`: 8, 6; the Grid layout: 6, the rows of the page) |
 | `/hostpage/page/count`, `/hostpage/page/{p}/name`, `/hostpage/page/selected` | int, text, int | the windows of 6 grid rows; name: the first page's section and title |
 | `/hostpage/cell/{c}/kind` | int | `empty` 0, `float`/`integer` 1, `list` 2, `toggle` 3, `trigger` 4, `path` 6 |
 | `/hostpage/cell/{c}/name`, `/text`, `/value` | text, text, f64 | `cell_name`, `cell_value_text`, `cell_fraction` |
@@ -610,7 +657,7 @@ resulting state — the core never shows a selection which the host did not repo
 
 | Command | Action |
 | --- | --- |
-| `HostPageShow {columns, rows, encoders, rows_per_set} on/off` | on: pick the layout, start the `page` subtree, dump; off: stop it |
+| `HostPageShow {columns, rows, encoders, rows_per_set, layout} on/off` | on: pick the layout (`layout` `grid`: the Grid layout, rows of 6, one set per row, §3.7; `default`: by the shape), start the `page` subtree, dump; off: stop it. A surface may switch layouts: off of one, then on with the other |
 | `HostPageCellTurn {cell, epoch, unit, resolution} delta` | `detent`: `grid.turn(cell, delta, fine)`; `travel`: `turn_travel` |
 | `HostPageCellPress {cell, epoch} true` | `grid.press`: a toggle switches, a trigger fires, a list steps, a path opens the file selector; a continuous cell is selected (its page and the cell, on the screen) |
 | `HostPageCellPress … false` | `grid.release` |
@@ -673,6 +720,7 @@ JAM's `<` `>` in CONTROL) move chain control's selection while it is shown.
 | P4 | The JAM's sources: the surface link, then the host's pages; Select + CONTROL cycles | `src/controller/maschine/jam/surface_link.rs`, `tests/host_page.rs` |
 | P5 | The simulated host pages (chains per track, sections, grid8x6 / grid4x6, a screen), `dbm_host_alsa.py --host-pages` (SIGUSR1 / SIGUSR2 move the screen's selection) | `bindings/python/dbm_host/host_page.py`, `bindings/python/tests/test_host_page.py`, `support/push_simulator/tools/dbm_host_alsa.py` |
 | JAM strips | The host page strips (§5.1): CONTROL's second slot with host pages, the host's active row on the strips with the grid in its view; `<` `>` sets / pages, Select + `<` `>` rows, Select + strip assign; one `HostPageShow` across the strips and the full surface | `src/controller/maschine/jam/surface_link.rs`, `command/mod.rs`, `Modes::HostStrips`, `SurfaceClient::step_set_or_page`; `tests/host_page.rs`, `tests/surface_link.rs` (`host_page_strips_with_the_electra`) |
+| Grid layout | `HostPageShow.layout` (`HostPageLayout` `default` / `grid`, §3.7); the JAM's host page strips on the Grid layout (strips 2-7, the encoder steps the rows, a client of their own); the Mk2's parameters mode on the host grid (§5.2); the reference host's Grid layout (2026-12-14) | `src/protocol/types.rs`, `cmd.rs`, `src/framework/page_surface/host.rs`, `jam/surface_link.rs`, `mk/mode/parameters_mode.rs`, `mk/mode/host_grid.rs`; `tests/host_page.rs`, `tests/maschine_mk2_host_grid.rs`, `bindings/python/tests/test_host_page.py` |
 | P6 | zynthian: the shared page list, section colours, the shared selection (page, cell, window, zynsigman signals), `turn_travel` in zynthian-ui `electra-grid` (`zyngui/zynthian_control_grid_data.py`, `zynqt/screens/control.py`, docs/qt-control-grid.md); the adapter's `ZynHostPages` (its own paged `ControlGrid` on the tick thread, reports full / fast, typed 0x8C handlers with the epoch, declared only with the grid module) and `ZYNTHIAN_DBM_DEVICE_<MODEL>` | `zynthian-ui/zyngine/ctrldev/dbm_zynthian/host_page.py`, `zynthian-ui/tests/dbm/test_host_page.py` |
 
 **Chain types (2026-11-25, zynthian in the QEMU VM, the adapter's reports and the JAM in the

@@ -34,7 +34,7 @@ use super::mode::edit_note::EditNoteMode;
 use super::mode::parameters_mode::MaschineParametersMode;
 use super::mode::track_modes::MaschineVolumeMode;
 use super::mode::user_mode::MaschineUserMode;
-use super::surface::{ext, has_shift};
+use super::surface::{ext, has_host_pages, has_shift};
 
 crate::help! {
     global {
@@ -130,7 +130,11 @@ crate::help! {
         Row31 .. Row38 => |ctx| group_row(ctx),
 
         // The Mk3's buttons, strip and footswitches, which the Mk2 doesn't have
-        New | F1 | F2 | F3 | F4 | Device | AddEffect | Accent | Note | ArrowUp | ArrowDown | PageLeft | PageRight | LayoutArrange | Mixer => none,
+        // The arrows next to the displays (◂ ▸ under BROWSE): only with dbm-nihost (NI's
+        // template has none)
+        PageLeft => |ctx| page_button(ctx, false), long PAGE_LONG,
+        PageRight => |ctx| page_button(ctx, true), long PAGE_LONG,
+        New | F1 | F2 | F3 | F4 | Device | AddEffect | Accent | Note | ArrowUp | ArrowDown | LayoutArrange | Mixer => none,
         Row12 | Row13 | Footswitch1 | Footswitch2 | Footswitch3 | Footswitch4 | Crossfader => none,
     }
 
@@ -209,9 +213,10 @@ crate::help! {
         ArrowLeft .. ArrowRight => "Select the previous / next track (the encoder's)",
     }
     mode DeviceParams {
-        knobs => |ctx| device_knobs(ctx),
-        Shift + ArrowLeft .. ArrowRight => "The previous / next parameter page",
-        ArrowLeft .. ArrowRight => "The encoder: the previous / next parameter",
+        knobs => |ctx| if has_host_pages(ctx) { host_grid_knobs() } else { device_knobs(ctx) },
+        MasterKnob => |ctx| has_host_pages(ctx).then_some("Turn: the previous / next row of the host's page; at its first / last row the previous / next page"),
+        Shift + ArrowLeft .. ArrowRight => |ctx| if has_host_pages(ctx) { "The previous / next page of the host" } else { "The previous / next parameter page" },
+        ArrowLeft .. ArrowRight => |ctx| if has_host_pages(ctx) { "The previous / next row of the host's page (across the pages)" } else { "The encoder: the previous / next parameter" },
     }
     mode User {
         knobs => |ctx| knobs(ctx, format!("The 8 {} parameters of the page", if is_project_mode(ctx) { "project" } else { "track" })),
@@ -276,7 +281,9 @@ const RESTART_LONG: &str = "Restart: the loop on/off (as Shift + Play).";
 const STOP_LONG: &str = "The transport's ◂ (STEP LEFT) is Stop: stop playback (the setting \"Behaviour on Stop\"); stopped: back to the start; a double click: to the end (setting).\nHold it and press CONTROL: an audio track.\nWith NI's driver (no dbm-nihost, which sends the Shift button) it is Shift as well: hold it for the Shift functions, release it without using one to stop.";
 const TAP_LONG: &str = "The transport's ▸ (STEP RIGHT): tap the tempo. Shift + ▸: the metronome on/off.";
 const GRID_LONG: &str = "Grid: the grid editor of the step sequencer on the pads (Play and Drum view): pads 1-8 the resolution, 13/14 the page of the clip.";
+const PAGE_LONG: &str = "The arrows next to the displays (only with dbm-nihost: NI's driver keeps them): in the Parameters mode the previous / next device (with the host's pages: the previous / next page of the host), in the user mode the project / track parameters, while browsing the browser tab, else the previous / next clip slot of the selected track (Shift: the page).";
 const CONTROL_LONG: &str = "Control: add an instrument track; hold the transport's ◂ (Stop) and press Control: an audio track.";
+const HOST_GRID_LONG: &str = "Parameters with a host which has pages (zynthian): the host's pages in its Grid layout (rows of 6 cells, one control set a row): knobs 2-7 turn the cells of the active row (Shift: fine), knobs 1 and 8 have no function.\nThe displays: above knobs 2-7 the names (the host's selected cell marked with >) and values of the cells; above knob 1 the page and the row, above knob 8 their positions.\nThe encoder and ◂ ▸ under it: the previous / next row, at the first / last row of a page the previous page's last row / the next page; Shift + ◂ ▸: the page. The ◂ ▸ next to the displays: the previous / next page.";
 const STEP_LONG: &str = "Step: the step sequencer on the pads (Play and Drum view): the 16 steps of the last played note / the selected drum pad.\nGrid: its resolution and page. Shift + Select: the edit note mode (the knobs edit the pressed steps).";
 const BROWSE_LONG: &str = "Browse: the browser for the selected device (replace it), without a device: add one to the selected track.\nShift + Browse: insert a device before the selected one; Select + Browse: after it.\nWhile browsing: the knobs select in the filter columns and the results, the encoder in the selected column (◂ ▸), its push confirms, Browse discards.\nClip view: hold Browse + pad: browse for a clip.";
 const SAMPLING_LONG: &str = "Sampling: slice the selected audio clip to a drum machine. Shift + Sampling: to a sampler (multi-sample).";
@@ -527,10 +534,27 @@ fn display_buttons(ctx: &Ctx) -> Help {
         &format!("The knobs now: {active_name}."),
         "1 Volume: the volume of 8 tracks. 2 Pan: the panorama. 3 Send −, 4 Send +: the previous / next send (1-8).",
         &format!("5 Pin: pin the selected {what} (now {}). 6 Active: the selected {what} on / off (now {}).", on_off(pinned), on_off(enabled)),
-        "7 User Params: the project / track parameters. 8 Parameters: the device parameters.",
+        "7 User Params: the project / track parameters. 8 Parameters: the device parameters (with the host's pages: the host's Grid layout).",
         "With Shift: Send − and Send + select the previous send.",
     ]);
     Help::new(short).with_long(long)
+}
+
+/// The arrows next to the displays (PAGE LEFT / RIGHT, Java's `PageCommand`).
+fn page_button(ctx: &Ctx, next: bool) -> String {
+    let (prev_next, left_right) = if next { ("next", "right") } else { ("previous", "left") };
+    match ctx.modes.active_id() {
+        Some(Modes::DeviceParams) if has_host_pages(ctx) => format!("The {prev_next} page of the host (its first row)"),
+        Some(Modes::DeviceParams) => format!("The {prev_next} device"),
+        Some(Modes::User) => format!("The user parameters: {}", if next { "the track parameters" } else { "the project parameters" }),
+        Some(Modes::Browser) => format!("The {prev_next} browser tab"),
+        _ => format!("The {prev_next} clip slot of the selected track (Shift: page {left_right})"),
+    }
+}
+
+/// The knobs of the parameters mode with the host's pages (the Grid layout).
+fn host_grid_knobs() -> Help {
+    Help::new("2-7: the 6 cells of the host's active row (Shift: fine); 1 and 8: nothing").with_long(HOST_GRID_LONG)
 }
 
 /// SCENE, PATTERN, NAVIGATE: a view on the pads.
