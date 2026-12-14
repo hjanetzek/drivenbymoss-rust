@@ -34,6 +34,10 @@ pub enum PadFunction {
     PageNext,
     /// Select a section of the source.
     Section(usize),
+    /// The `index`-th of the active row's cells after the grid block, `per_row` a row: cell
+    /// `columns * rows + active_row * per_row + index` (the host's Mini rows: their 4 context
+    /// buttons, [`PageModel::after_grid`]). Pressed as a pad cell (both edges).
+    RowButton { per_row: usize, index: usize },
 }
 
 /// The function of an encoder (or fader / touch strip).
@@ -282,6 +286,18 @@ struct Entry {
     model: PageModel,
     /// The mapping of the source if it has one of its own (else the client's).
     mapping: Option<SurfaceMapping>,
+    /// Mappings for pages of at least this many columns (the widest which fits the model wins,
+    /// before `mapping`): e.g. the host's 8-column Mini pages on all 8 pads and strips.
+    by_columns: Vec<(usize, SurfaceMapping)>,
+}
+
+impl Entry {
+    /// The mapping for the model's geometry, `None` for the client's. A model without pages (no
+    /// source yet, the host without a page: its default size) has no geometry of its own.
+    fn mapping(&self) -> Option<&SurfaceMapping> {
+        let columns = if self.model.pages.is_empty() { 0 } else { self.model.columns };
+        self.by_columns.iter().filter(|(min, _)| columns >= *min).max_by_key(|(min, _)| *min).map(|(_, m)| m).or(self.mapping.as_ref())
+    }
 }
 
 /// The surface side of a controller, shared by its view and its mode.
@@ -304,7 +320,7 @@ impl SurfaceClient {
     /// A client with its sources (the first is the current one).
     pub fn new(mapping: SurfaceMapping, sources: Vec<Box<dyn PageSource>>) -> Self {
         let anchors = vec![None; mapping.encoders.len()];
-        let entries = sources.into_iter().map(|source| Entry { source, model: PageModel::default(), mapping: None }).collect();
+        let entries = sources.into_iter().map(|source| Entry { source, model: PageModel::default(), mapping: None, by_columns: Vec::new() }).collect();
         SurfaceClient { entries, current: 0, mapping, shown: false, anchors, empty: PageModel::default() }
     }
 
@@ -324,6 +340,22 @@ impl SurfaceClient {
     pub fn with_source_mapping(mut self, index: usize, mapping: SurfaceMapping) -> Self {
         if let Some(entry) = self.entries.get_mut(index) {
             entry.mapping = Some(mapping);
+        }
+        if index == self.current {
+            self.reset_anchors();
+        }
+        self
+    }
+
+    /// Give a source a mapping for the pages of at least `columns` columns (the host's geometry
+    /// changes per host page: zynthian's Mini pages are 8 columns wide, its other pages 6, e.g.
+    /// the JAM's full surface then shows 8 × 8 cells and all 8 strips). The client switches when
+    /// the current model's columns change (and resets the anchors); the source and its
+    /// `Shown` stay as they are.
+    pub fn with_columns_mapping(mut self, index: usize, columns: usize, mapping: SurfaceMapping) -> Self {
+        if let Some(entry) = self.entries.get_mut(index) {
+            entry.by_columns.retain(|(min, _)| *min != columns);
+            entry.by_columns.push((columns, mapping));
         }
         if index == self.current {
             self.reset_anchors();
@@ -354,9 +386,20 @@ impl SurfaceClient {
         self.entries.get(self.current).map_or(&self.empty, |e| &e.model)
     }
 
+    /// The columns of the current page (0 without a page): what the mapping follows
+    /// ([`Self::with_columns_mapping`]).
+    pub fn page_columns(&self) -> usize {
+        let model = self.model();
+        if model.pages.is_empty() {
+            0
+        } else {
+            model.columns
+        }
+    }
+
     /// The mapping of the current source.
     pub fn mapping(&self) -> &SurfaceMapping {
-        self.entries.get(self.current).and_then(|e| e.mapping.as_ref()).unwrap_or(&self.mapping)
+        self.entries.get(self.current).and_then(Entry::mapping).unwrap_or(&self.mapping)
     }
 
     // Sources
@@ -424,6 +467,7 @@ impl SurfaceClient {
                 match event {
                     SourceEvent::State(state) => {
                         if state != LinkState::Attached {
+                            reset |= index == self.current && entry.model.columns != PageModel::default().columns;
                             entry.model = PageModel::default();
                         }
                         if index == self.current {
@@ -431,9 +475,10 @@ impl SurfaceClient {
                         }
                     }
                     SourceEvent::Model(change) => {
-                        let page = entry.model.page;
+                        let (page, columns) = (entry.model.page, entry.model.columns);
                         entry.model.apply(&change);
-                        reset |= index == self.current && entry.model.page != page;
+                        // Another page or geometry (maybe another mapping): the anchors start again
+                        reset |= index == self.current && (entry.model.page != page || entry.model.columns != columns);
                     }
                 }
             }
@@ -453,6 +498,14 @@ impl SurfaceClient {
 
     // Gestures
 
+    /// The cell of the active row's `index`-th button after the grid block (`per_row` a row), if
+    /// the model has it.
+    pub fn row_button(&self, per_row: usize, index: usize) -> Option<usize> {
+        let model = self.model();
+        let id = model.columns * model.rows + model.active_row * per_row + index;
+        (index < per_row && id < model.slots.len()).then_some(id)
+    }
+
     /// The first page of the page list (a window of its length around the current page).
     pub fn page_offset(&self) -> usize {
         let count = self.mapping().page_list_len();
@@ -465,6 +518,11 @@ impl SurfaceClient {
             PadFunction::None => {}
             PadFunction::Cell { row, column } => {
                 if let Some(id) = self.model().slot_id(row, column) {
+                    self.send(if pressed { Input::SlotPress { id } } else { Input::SlotRelease { id } });
+                }
+            }
+            PadFunction::RowButton { per_row, index } => {
+                if let Some(id) = self.row_button(per_row, index).filter(|id| self.model().slot(*id).is_some_and(|s| s.kind != super::SlotKind::Empty && s.enabled)) {
                     self.send(if pressed { Input::SlotPress { id } } else { Input::SlotRelease { id } });
                 }
             }
@@ -534,6 +592,21 @@ impl SurfaceClient {
         } else if step < 0 && model.page > 0 {
             // Back through the sets: the previous page on its last set
             self.send(Input::PagePrevLast);
+        }
+    }
+
+    /// The previous (-1) or next (+1) section of the source (e.g. the JAM's Select + PAGE on the
+    /// host's full surface, whose 8-column pages have the context buttons in the section row);
+    /// from none the first / last.
+    pub fn step_section(&mut self, step: i32) {
+        let model = self.model();
+        let count = model.sections.len() as i32;
+        if step == 0 || count == 0 {
+            return;
+        }
+        let section = model.active_section.map_or(if step > 0 { 0 } else { count - 1 }, |s| (s as i32 + step).clamp(0, count - 1));
+        if Some(section as usize) != model.active_section {
+            self.send(Input::SectionSelect { section: section as usize });
         }
     }
 

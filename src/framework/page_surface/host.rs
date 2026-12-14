@@ -45,6 +45,12 @@ pub struct HostSource {
 /// The columns of the Grid layout (zynthian's rows of 6 cells, one control set per row).
 pub const GRID_COLUMNS: usize = 6;
 
+/// The columns of a host page of zynthian's **Mini** pages (doc/HOST_PAGE_PLAN.md §3.8): a Mini
+/// page (4 × 2 pots) is one row of 8 cells. The geometry is the host page's: the same chain mixes
+/// pages of 6 and of 8 columns, so a surface chooses its mapping by the current page's columns
+/// ([`super::client::SurfaceClient::with_columns_mapping`]); its `HostPageShow` stays the same.
+pub const MINI_COLUMNS: usize = 8;
+
 impl HostSource {
     /// A source for a surface with these capabilities.
     pub fn new(capabilities: Capabilities) -> Self {
@@ -61,8 +67,10 @@ impl HostSource {
         Self::grid_rows(1)
     }
 
-    /// A source in the host's Grid layout for a surface which shows `rows` rows of 6 cells and
-    /// turns the active one on 6 encoders (the JAM's full surface: 6 rows, `6/6/6/1/grid`).
+    /// A source in the host's Grid layout for a surface which shows up to `rows` rows and turns
+    /// the active one (the JAM's full surface: `6/6/6/1/grid`, the 6 rows of a 6-column page or
+    /// up to 6 Mini rows of an 8-column page; the host caps a section's Mini rows a host page at
+    /// `rows`).
     pub fn grid_rows(rows: usize) -> Self {
         Self::with_shape([GRID_COLUMNS, rows, GRID_COLUMNS, 1], HostPageLayout::Grid)
     }
@@ -135,10 +143,17 @@ fn index(value: i32, count: usize) -> Option<usize> {
     usize::try_from(value).ok().filter(|v| *v < count)
 }
 
-/// The page model of the host's pages.
+/// The page model of the host's pages. The slots are the `columns * rows` cells of the grid
+/// block, then the cells the host reports after it (zynthian's Mini rows: 4 context buttons a
+/// row, `columns * rows + row * 4 + k`, set = row): the model holds them up to the last one
+/// which is not empty (the host reports a cell which goes away as empty, kind 0); a pad reaches
+/// them only through [`super::client::PadFunction::RowButton`] (the JAM's full surface), no
+/// encoder ([`PageModel::slot_id`] stays in the grid block).
 pub fn page_model(page: &HostPage) -> PageModel {
     let (columns, rows) = (page.columns, page.rows);
-    let mut model = PageModel { columns, rows, rows_per_set: 1, slots: vec![Slot::default(); columns * rows], ..PageModel::default() };
+    let used = if page.exists { page.cells.iter().rposition(|c| c.kind != 0).map_or(0, |last| last + 1) } else { 0 };
+    let count = (columns * rows).max(used);
+    let mut model = PageModel { columns, rows, rows_per_set: 1, slots: vec![Slot::default(); count], ..PageModel::default() };
     if !page.exists {
         return model;
     }
@@ -328,6 +343,24 @@ mod tests {
         model.host_page_mut().exists = false;
         let events = source.poll(&model);
         assert!(matches!(events.as_slice(), [SourceEvent::Model(ModelChange::Snapshot(m))] if m.pages.is_empty() && m.slots.len() == 8));
+    }
+
+    #[test]
+    fn mini_rows_hold_the_cells_after_the_grid_block() {
+        let (mut model, _) = daw(true);
+        let page = model.host_page_mut();
+        page.exists = true;
+        page.set_columns(8);
+        page.set_rows(2);
+        // The context buttons of row 1 (cells 16 + 4 + k); a stale empty cell after them
+        for (cell, kind) in [(0, 1), (21, 3), (23, 3), (30, 0)] {
+            page.cell_mut(cell).unwrap().kind = kind;
+        }
+        let built = page_model(model.host_page());
+        assert_eq!((built.slots.len(), built.after_grid().len()), (24, 8));
+        assert_eq!((built.after_grid()[5].kind, built.after_grid()[7].kind), (SlotKind::Pad, SlotKind::Pad));
+        assert_eq!(built.slot_id(1, 7), Some(15));
+        assert_eq!(built.slot_id(2, 0), None, "no pad reaches them as a grid cell");
     }
 
     #[test]

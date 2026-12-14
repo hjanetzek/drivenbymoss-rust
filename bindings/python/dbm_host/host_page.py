@@ -20,6 +20,13 @@ handling (``hostpage …``).
   each section's controllers packed into rows of 6 cells, one control set per row, the rows of a
   section in pages of up to 6 rows), the reports and the commands. Cell commands of another epoch
   are dropped.
+- **Mini sections** (opt-in, ``HostPages(daw, mini_pages=n)``; zynthian's Mini presets of the Lua
+  sources, doc/HOST_PAGE_PLAN.md §3.8): a section of Mini pages (4 × 2 pots and 4 context
+  buttons each). In the Grid layout a Mini page is **one row of 8 cells** (pot k = column k), so
+  its host pages are 8 columns wide with one row per Mini page, up to the show's rows (at most 6:
+  10 Mini pages are host pages of 6 + 4 rows; a show of 1 row, one Mini page a host page). The
+  context buttons are cells after the grid block: ``columns * rows + row * 4 + k``, set = row.
+  Cells which went away (a smaller page) are reported empty.
 - **Value math** (the host's): an encoder detent is zynthian's ``nudge`` (a list one item per
   click, floats by 1/100 of the range); a strip's travel moves the normalized value by
   delta/127 (fine: a tenth), stepped controllers accumulate and step at 1/(items - 1).
@@ -42,6 +49,10 @@ CELLS_PER_SET = 4
 WINDOW_ROWS = 6
 GRID_COLUMNS = 6
 """The cells of a row of the Grid layout."""
+MINI_COLUMNS = 8
+"""The cells of a Mini row (a Mini page's 4 × 2 pots)."""
+MINI_BUTTONS = 4
+"""The context buttons of a Mini page (cells after the grid block)."""
 TRAVEL = 127.0
 FINE = 10.0
 
@@ -165,19 +176,23 @@ class Control:
 
 @dataclass
 class ControlPage:
-    """A zynthian controller page: up to 4 controllers (None: a gap)."""
+    """A zynthian controller page: up to 4 controllers (None: a gap); a Mini page: 8 pots and
+    its context buttons."""
 
     title: str
     controls: list[Control | None]
+    buttons: list[Control | None] = field(default_factory=list)
 
 
 @dataclass
 class Processor:
-    """A section: the chain's controllers or a processor, with its pages."""
+    """A section: the chain's controllers or a processor, with its pages (``mini``: Mini pages,
+    a row of 8 cells each in the Grid layout)."""
 
     name: str
     color: Color
     pages: list[ControlPage]
+    mini: bool = False
 
 
 @dataclass
@@ -262,6 +277,17 @@ def audio_chain(name: str) -> Chain:
     return Chain(name, [chain_controllers(), Processor("EQ", PALETTE[4], eq)])
 
 
+def mini_section(count: int, name: str = "Mini") -> Processor:
+    """A section of ``count`` Mini pages (a Lua source's Mini preset): 8 pots (pot 8 of every
+    third page a gap) and 4 context buttons (toggles, the first a trigger)."""
+    pages = []
+    for p in range(count):
+        pots = [Control(f"P{p + 1} Pot {k + 1}", 0.5, fmt=percent) if k < 7 or p % 3 else None for k in range(MINI_COLUMNS)]
+        buttons = [Control(f"P{p + 1} Btn {k + 1}", 0, 0, 1, trigger=k == 0, toggle=k > 0) for k in range(MINI_BUTTONS)]
+        pages.append(ControlPage(f"{name} {p + 1}", pots, buttons))
+    return Processor(name, PALETTE[5], pages, mini=True)
+
+
 @dataclass
 class Screen:
     """The host screen's selection: a page (global index in the chain's pages) and a controller
@@ -275,7 +301,7 @@ class HostPages:
     """The simulated host's pages: one chain per track of the DAW (the selected track is shown)
     and the screen's selection."""
 
-    def __init__(self, daw, chains: list[Chain] | None = None):
+    def __init__(self, daw, chains: list[Chain] | None = None, mini_pages: int = 0):
         self.daw = daw
         if chains is None:
             chains = []
@@ -286,6 +312,9 @@ class HostPages:
                     chains.append(audio_chain(track.name))
                 else:
                     chains.append(synth_chain(track.name, "Helm" if len(chains) % 2 == 0 else "ZynAddSubFX"))
+                    if mini_pages:
+                        # Opt-in: a Lua source's Mini preset after the synth
+                        chains[-1].sections.insert(2, mini_section(mini_pages))
         self.chains = chains
         self.screens = [Screen() for _ in chains]
         self.generation = 0
@@ -311,11 +340,12 @@ class HostPages:
 
     def select_on_screen(self, page: int, slot: int = 0) -> None:
         """Select a page and its controller on the screen (zynthian's touch or encoders)."""
-        count = len(self.pages())
-        page = max(0, min(count - 1, page))
+        all_pages = self.pages()
+        page = max(0, min(len(all_pages) - 1, page))
+        slots = len(all_pages[page][1].controls) if all_pages else CELLS_PER_SET
         screen = self.screen
         if (screen.page, screen.slot) != (page, slot):
-            screen.page, screen.slot = page, max(0, min(CELLS_PER_SET - 1, slot))
+            screen.page, screen.slot = page, max(0, min(slots - 1, slot))
             self.generation += 1
 
     def step_on_screen(self, delta: int) -> None:
@@ -326,19 +356,28 @@ class HostPages:
 @dataclass
 class GridRow:
     """A row of the Grid layout: a section's controllers (up to 6), each with its zynthian page
-    (global index) and its slot there."""
+    (global index) and its slot there; a Mini row: its page's 8 pots in place (a gap: None) and
+    its context buttons."""
 
     section: int
     name: str
-    cells: list[tuple[int, int, Control]]
+    cells: list[tuple[int, int, Control | None]]
+    buttons: list[tuple[int, int, Control | None]] = field(default_factory=list)
 
 
 @dataclass
 class GridPage:
-    """A page of the Grid layout: up to 6 rows of one section."""
+    """A page of the Grid layout: up to 6 rows of one section (Mini: rows of 8, up to the
+    show's rows)."""
 
     name: str
     rows: list[GridRow]
+    columns: int = GRID_COLUMNS
+
+    @property
+    def row_count(self) -> int:
+        """The rows reported (``HostPageRows``): 6 for rows of 6, a Mini page's own rows."""
+        return len(self.rows) if self.columns == MINI_COLUMNS else WINDOW_ROWS
 
 
 class HostPageView:
@@ -348,7 +387,11 @@ class HostPageView:
         self.pages = pages
         self.shown = False
         self.columns = 8
+        self.rows = WINDOW_ROWS
+        """The rows of the show (the Grid layout caps the Mini rows of a host page at them)."""
         self.layout = protocol.HostPageLayout.DEFAULT
+        self._reported_cells = 0
+        """The most cells reported (cells beyond the current page are reported empty)."""
         self.epoch = 0
         self._structure = None
         self._generation = None
@@ -367,6 +410,17 @@ class HostPageView:
         result = []
         index = 0
         for s, section in enumerate(self.pages.chain.sections):
+            if section.mini:
+                rows = []
+                for page in section.pages:
+                    rows.append(GridRow(s, page.title, [(index, slot, control) for slot, control in enumerate(page.controls[:MINI_COLUMNS])],
+                                        [(index, k, button) for k, button in enumerate(page.buttons[:MINI_BUTTONS])]))
+                    index += 1
+                size = max(1, min(WINDOW_ROWS, self.rows))
+                windows = [rows[i:i + size] for i in range(0, len(rows), size)]
+                for w, window in enumerate(windows):
+                    result.append(GridPage(f"{section.name} {w + 1}" if len(windows) > 1 else section.name, window, MINI_COLUMNS))
+                continue
             controls = []
             for page in section.pages:
                 for slot, control in enumerate(page.controls):
@@ -393,11 +447,27 @@ class HostPageView:
                         fallback = (p, r)
         return fallback or (0, 0)
 
-    def grid_row(self, row: int) -> GridRow | None:
+    def grid_page(self) -> GridPage | None:
         pages = self.grid_pages()
         page = self.grid_position()[0]
-        rows = pages[page].rows if page < len(pages) else []
+        return pages[page] if page < len(pages) else None
+
+    def grid_row(self, row: int) -> GridRow | None:
+        page = self.grid_page()
+        rows = page.rows if page is not None else []
         return rows[row] if 0 <= row < len(rows) else None
+
+    def grid_place(self, cell: int) -> tuple[GridRow | None, int, bool]:
+        """The row of a cell of the Grid layout, its column (or context button) and whether it is
+        a context button (a cell after the grid block)."""
+        page = self.grid_page()
+        columns = page.columns if page is not None else GRID_COLUMNS
+        block = columns * (page.row_count if page is not None else WINDOW_ROWS)
+        if cell >= block:
+            row, k = divmod(cell - block, MINI_BUTTONS)
+            return self.grid_row(row), k, True
+        row, column = divmod(cell, columns)
+        return self.grid_row(row), column, False
 
     def select_grid_row(self, row: GridRow | None) -> None:
         """Select a row: its first controller on the screen."""
@@ -433,12 +503,13 @@ class HostPageView:
         """The global page index and the controller of a cell, None if no page is there."""
         row, column = divmod(cell, self.columns)
         if self.grid:
-            place = self.grid_row(row)
+            place, column, button = self.grid_place(cell)
             if place is None:
                 return None
-            if column >= len(place.cells):
+            cells = place.buttons if button else place.cells
+            if column >= len(cells):
                 return place.cells[0][0], None
-            return place.cells[column][0], place.cells[column][2]
+            return cells[column][0], cells[column][2]
         index = row * self.sets_per_row + column // CELLS_PER_SET
         sets = self.shown_sets()
         if not 0 <= row < WINDOW_ROWS or index >= len(sets):
@@ -449,7 +520,9 @@ class HostPageView:
 
     def _check_structure(self) -> None:
         """A new epoch when the cells hold other controllers (chain, window, layout)."""
-        structure = (self.pages.chain_index, self.window, self.columns, self.layout)
+        # The show's rows matter only for the Mini rows a page
+        rows = self.rows if any(section.mini for section in self.pages.chain.sections) else None
+        structure = (self.pages.chain_index, self.window, self.columns, self.layout, rows)
         if structure != self._structure:
             self._structure = structure
             self.epoch = (self.epoch + 1) & 0xFFFF
@@ -528,11 +601,13 @@ class HostPageView:
         pages = self.grid_pages()
         page_index, row_index = self.grid_position()
         rows = pages[page_index].rows if pages else []
+        columns = pages[page_index].columns if pages else GRID_COLUMNS
+        row_count = pages[page_index].row_count if pages else WINDOW_ROWS
         put(M.HOST_PAGE_EPOCH, self.epoch)
         put(M.HOST_PAGE_EXISTS, True)
         put(M.HOST_PAGE_TITLE, f"Host · {chain.name}")
-        put(M.HOST_PAGE_COLUMNS, GRID_COLUMNS)
-        put(M.HOST_PAGE_ROWS, WINDOW_ROWS)
+        put(M.HOST_PAGE_COLUMNS, columns)
+        put(M.HOST_PAGE_ROWS, row_count)
         put(M.HOST_PAGE_COUNT, len(pages))
         for p, page in enumerate(pages):
             put(M.HOST_PAGE_NAME | p << 16, page.name)
@@ -549,17 +624,24 @@ class HostPageView:
         put(M.HOST_SET_SELECTED, row_index if rows else -1)
         put(M.HOST_SECTION_SELECTED, rows[row_index].section if rows else -1)
         selected_cell = -1
-        for cell in range(GRID_COLUMNS * WINDOW_ROWS):
+        block = columns * row_count
+        places = [(cell, *divmod(cell, columns), False) for cell in range(block)]
+        places += [(block + r * MINI_BUTTONS + k, r, k, True) for r, row in enumerate(rows) for k in range(len(row.buttons))]
+        count = places[-1][0] + 1 if places else 0
+        places += [(cell, -1, 0, False) for cell in range(count, self._reported_cells)]
+        self._reported_cells = max(self._reported_cells, count)
+        for cell, r, column, button in places:
             base = cell << 16
-            r, column = divmod(cell, GRID_COLUMNS)
-            row = rows[r] if r < len(rows) else None
-            if row is None or column >= len(row.cells):
+            row = rows[r] if 0 <= r < len(rows) else None
+            cells = (row.buttons if button else row.cells) if row is not None else []
+            control = cells[column][2] if column < len(cells) else None
+            if control is None:
                 put(M.HOST_CELL_KIND | base, KIND_EMPTY)
                 put(M.HOST_CELL_NAME | base, "")
                 put(M.HOST_CELL_ENABLED | base, False)
                 put(M.HOST_CELL_SET | base, r if row is not None else -1)
                 continue
-            global_index, slot, control = row.cells[column]
+            global_index, slot, _ = cells[column]
             put(M.HOST_CELL_KIND | base, control.kind)
             put(M.HOST_CELL_NAME | base, control.name)
             put(M.HOST_CELL_COLOR | base, chain.sections[row.section].color)
@@ -569,18 +651,19 @@ class HostPageView:
             put(M.HOST_CELL_ON | base, control.toggle and control.value > control.minimum)
             put(M.HOST_CELL_ENABLED | base, True)
             put(M.HOST_CELL_SET | base, r)
-            if (global_index, slot) == (screen.page, screen.slot):
+            if not button and (global_index, slot) == (screen.page, screen.slot):
                 selected_cell = cell
         put(M.HOST_PAGE_ROW, row_index)
         put(M.HOST_CELL_SELECTED, selected_cell)
 
     # Commands
 
-    def show(self, columns: int, layout: int, on: bool, forget: Callable[[], None]) -> None:
-        """``hostpage show``: the layout for the surface (Grid: rows of 6; else 8 columns: two
-        pages a row), a dump."""
+    def show(self, columns: int, layout: int, on: bool, forget: Callable[[], None], rows: int = WINDOW_ROWS) -> None:
+        """``hostpage show``: the layout for the surface (Grid: rows of 6, Mini rows of 8 up to
+        ``rows`` a page; else 8 columns: two pages a row), a dump."""
         self.shown = bool(on)
         if on:
+            self.rows = rows
             self.layout = protocol.HostPageLayout(layout)
             self.columns = GRID_COLUMNS if self.grid else 8 if columns >= 8 else CELLS_PER_SET
             forget()
@@ -607,9 +690,9 @@ class HostPageView:
         global_index, control = place
         # A tap selects the page and the controller on the screen, then acts by its kind
         if self.grid:
-            row = self.grid_row(cell // self.columns)
-            column = cell % self.columns
-            if row is not None and column < len(row.cells):
+            row, column, button = self.grid_place(cell)
+            # A context button acts without selecting a pot
+            if row is not None and not button and column < len(row.cells) and row.cells[column][2] is not None:
                 self.pages.select_on_screen(row.cells[column][0], row.cells[column][1])
         else:
             self.pages.select_on_screen(global_index, cell % self.columns % CELLS_PER_SET)

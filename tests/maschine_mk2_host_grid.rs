@@ -455,3 +455,74 @@ fn without_host_pages_the_arrows_next_to_the_displays_send_no_host_page() {
     let calls = rig.backend.take_calls();
     assert!(calls.commands().all(|c| c.id() as u16 >> 8 != 0x8C));
 }
+
+/// A host page of zynthian's Mini rows (doc/HOST_PAGE_PLAN.md §3.8) as the Mk2's show (one row)
+/// gets it: 8 columns, one row (the Mini page `page`), its 4 context buttons as the cells 8-11.
+fn mini_report(page: i32) -> String {
+    let mut lines = vec![
+        "hostpage/epoch 1".to_string(),
+        "hostpage/exists 1".into(),
+        "hostpage/columns 8".into(),
+        "hostpage/rows 1".into(),
+        "hostpage/page/count 3".into(),
+        "hostpage/page/0/name Chain".into(),
+        "hostpage/page/1/name Mini 1".into(),
+        "hostpage/page/2/name Mini 2".into(),
+        format!("hostpage/page/selected {page}"),
+        "hostpage/set/count 1".into(),
+        format!("hostpage/set/0/name Bank {page}"),
+    ];
+    for cell in 0..12 {
+        let (kind, name) = if cell < 8 { (1, format!("Pot {}", cell + 1)) } else { (3, format!("Btn {}", cell - 7)) };
+        lines.extend([
+            format!("hostpage/cell/{cell}/kind {kind}"),
+            format!("hostpage/cell/{cell}/name {name}"),
+            format!("hostpage/cell/{cell}/value 0.5"),
+            format!("hostpage/cell/{cell}/text {}", cell + 1),
+            format!("hostpage/cell/{cell}/enabled 1"),
+            format!("hostpage/cell/{cell}/set 0"),
+        ]);
+    }
+    lines.extend(["hostpage/set/selected 0".to_string(), "hostpage/row 0".into(), "hostpage/cell/selected 0".into()]);
+    lines.join("\n") + "\n"
+}
+
+#[test]
+fn mini_pages_on_encoders_1_to_8_and_the_page_as_a_notification() {
+    let mut rig = Rig::host_grid();
+    rig.advance(1500);
+    let cells = |line: &str| line.chars().collect::<Vec<_>>().chunks(7).map(|c| c.iter().collect::<String>().trim_end().to_string()).collect::<Vec<_>>();
+    // An 8-column page: no new show; the page and the row as a notification
+    rig.app.update_model(&mini_report(1));
+    rig.advance(30);
+    let (top, _) = rig.display();
+    assert!(top.contains("Mini 1 P2/3 - Bank 1 R1/1"), "{top}");
+    // Then all 8 columns are cells (the context buttons nowhere)
+    rig.advance(1500);
+    let (top, bottom) = rig.display();
+    assert_eq!(cells(&top), [">Pot 1", "Pot 2", "Pot 3", "Pot 4", "Pot 5", "Pot 6", "Pot 7", "Pot 8"], "{top}");
+    assert_eq!(cells(&bottom), ["1", "2", "3", "4", "5", "6", "7", "8"], "{bottom}");
+    rig.backend.take_calls();
+    // Encoders 1-8: the cells 0-7
+    for knob in 0..8 {
+        rig.knob(knob, 1);
+    }
+    rig.advance(30);
+    assert_eq!(rig.host_commands(), (0..8).map(|cell| turn(cell, 1, Resolution::Normal)).collect::<Vec<_>>());
+    // The encoder: one row a page, so the next page; its report is notified again
+    rig.encoder(1);
+    assert_eq!(rig.host_commands(), [cmd_text(Cmd::HostPagePage { end: PageEnd::First, page: 2 })]);
+    rig.app.update_model(&mini_report(2));
+    rig.advance(30);
+    let (top, _) = rig.display();
+    assert!(top.contains("Mini 2 P3/3 - Bank 2 R1/1"), "{top}");
+    // Back to a 6-column page: encoders 2-7, the page and the row in columns 1 and 8
+    rig.app.update_model(&grid_report(1, 0, 1));
+    rig.advance(1500);
+    let (top, _) = rig.display();
+    assert_eq!(cells(&top), ["Chain", "Wave", ">Trnsp", "Tune", "Volume", "Cutoff", "Rsonnc", "P1/2"], "{top}");
+    rig.knob(0, 1);
+    rig.knob(7, 1);
+    rig.advance(30);
+    assert!(rig.host_commands().iter().all(|c| !c.contains("HostPageShow")) && rig.host_commands().is_empty());
+}

@@ -2398,7 +2398,7 @@ mod tests {
         let cell = &page.cells[9];
         assert_eq!((cell.kind, cell.name.as_str(), cell.text.as_str(), cell.steps, cell.enabled, cell.set, cell.value), (2, "Wave", "Saw", 5, true, 2, 0.5));
         assert_eq!(cell.color, Some([1.0, 80.0 / 255.0, 0.0]));
-        assert_eq!(page.cells.len(), 10, "a cell beyond 8x8 is ignored");
+        assert_eq!(page.cells.len(), 10, "a cell beyond MAX_CELLS (96) is ignored");
         assert_eq!((page.sets.len(), page.sets[2].name.as_str(), page.sets[2].section, page.set), (3, "Osc 1", 1, 2));
         assert_eq!((page.sections[1].name.as_str(), page.section, page.row, page.selected_cell), ("Helm", 1, 1, 9));
     }

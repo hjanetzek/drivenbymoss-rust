@@ -79,6 +79,15 @@ pub fn row_color(mapping: &SurfaceMapping, model: &PageModel, row: usize) -> Row
     }
 }
 
+/// The slot of a cell pad or of a button pad of the active row.
+fn cell_id(client: &super::client::SurfaceClient, function: PadFunction) -> Option<usize> {
+    match function {
+        PadFunction::Cell { row, column } => client.model().slot_id(row, column),
+        PadFunction::RowButton { per_row, index } => client.row_button(per_row, index),
+        _ => None,
+    }
+}
+
 /// The view of the grid.
 pub struct PageSurfaceView {
     client: SharedClient,
@@ -117,7 +126,7 @@ impl PageSurfaceView {
                 } else {
                     match function {
                         PadFunction::None => (0, -1),
-                        PadFunction::Cell { row, column } => match model.slot_id(row, column).map(|id| (id, &model.slots[id])) {
+                        PadFunction::Cell { .. } | PadFunction::RowButton { .. } => match cell_id(&client, function).map(|id| (id, &model.slots[id])) {
                             Some((id, slot)) if slot.kind != SlotKind::Empty && slot.enabled => {
                                 let selected = model.selected_slot == Some(id);
                                 // With explicit control sets, the cells outside the active one a level lower

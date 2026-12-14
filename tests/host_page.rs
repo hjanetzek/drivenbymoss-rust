@@ -389,7 +389,8 @@ const JAM_PAD_MODE: u8 = 32;
 const JAM_SCENE1: u8 = 80;
 const JAM_LEFT: u8 = 92;
 
-/// The show of the full surface on the host: the Grid layout, 6 rows of 6 cells.
+/// The show of the full surface on the host: the Grid layout, up to 6 rows (of 6 cells, or
+/// Mini rows of 8).
 fn show(on: bool) -> String {
     cmd_text(Cmd::HostPageShow { columns: 6, rows: 6, encoders: 6, rows_per_set: 1, layout: HostPageLayout::Grid, value: on })
 }
@@ -965,4 +966,197 @@ fn zynthian_grid_mode_pad_cells_send_both_edges_on_the_full_surface() {
         rig.host_commands(),
         [cmd_text(Cmd::HostPageCellPress { cell: 6, epoch: 2, value: true }), cmd_text(Cmd::HostPageCellPress { cell: 6, epoch: 2, value: false })]
     );
+}
+
+// ------------------------------------------------------------------------------------------
+// zynthian's Mini pages (doc/HOST_PAGE_PLAN.md §3.8): a host page of 8 columns, a Mini page a
+// row of 8 cells, its 4 context buttons as cells after the grid block
+
+/// A host page of Mini rows as zynthian reports it: 8 columns, `rows` rows (one set per row),
+/// pages Chain (6 columns), Mini 1 (6 rows), Mini 2 (4 rows); the cells all faders (column 7
+/// at full value), the context buttons `8 · rows + row · 4 + k` toggles (k = 0 on), set = row.
+fn mini_report(page: i32, rows: usize, row: usize) -> String {
+    let mut lines = vec![
+        "hostpage/epoch 3".to_string(),
+        "hostpage/exists 1".into(),
+        "hostpage/title zynthian · Mini".into(),
+        "hostpage/columns 8".into(),
+        format!("hostpage/rows {rows}"),
+        "hostpage/page/count 3".into(),
+        "hostpage/page/0/name Chain".into(),
+        "hostpage/page/1/name Mini 1".into(),
+        "hostpage/page/2/name Mini 2".into(),
+        format!("hostpage/page/selected {page}"),
+        "hostpage/section/count 2".into(),
+        "hostpage/section/0/name Chain".into(),
+        "hostpage/section/1/name Mini".into(),
+        "hostpage/section/1/color 0 80 255".into(),
+        "hostpage/section/selected 1".into(),
+        format!("hostpage/set/count {rows}"),
+    ];
+    for r in 0..rows {
+        lines.push(format!("hostpage/set/{r}/name Page {}", r + 1));
+        lines.push(format!("hostpage/set/{r}/section 1"));
+    }
+    let cell = |lines: &mut Vec<String>, cell: usize, kind: i32, name: &str, value: f64, on: bool, set: usize| {
+        lines.extend([
+            format!("hostpage/cell/{cell}/kind {kind}"),
+            format!("hostpage/cell/{cell}/name {name}"),
+            format!("hostpage/cell/{cell}/color 0 80 255"),
+            format!("hostpage/cell/{cell}/value {value}"),
+            format!("hostpage/cell/{cell}/text {value}"),
+            format!("hostpage/cell/{cell}/on {}", on as i32),
+            format!("hostpage/cell/{cell}/enabled 1"),
+            format!("hostpage/cell/{cell}/set {set}"),
+        ]);
+    };
+    for r in 0..rows {
+        for c in 0..8 {
+            cell(&mut lines, r * 8 + c, 1, &format!("Pot {}", c + 1), if c == 7 { 1.0 } else { 0.5 }, false, r);
+        }
+        for k in 0..4 {
+            cell(&mut lines, 8 * rows + r * 4 + k, 3, &format!("Btn {}", k + 1), 0.0, k == 0, r);
+        }
+    }
+    lines.push(format!("hostpage/set/selected {row}"));
+    lines.push(format!("hostpage/row {row}"));
+    lines.push(format!("hostpage/cell/selected {}", row * 8));
+    lines.join("\n") + "\n"
+}
+
+#[test]
+fn mini_pages_on_the_full_surface() {
+    let mut rig = Rig::new(true);
+    let client = jam_surface::client(rig.ctx());
+    rig.select_control();
+    // A 6-column page: pad columns 2-7, strips 2-7, row 8 the sections
+    rig.app.update_model(&grid_report(1, 0, 1));
+    rig.advance(60);
+    assert_eq!(rig.host_commands(), [show(true)]);
+    assert_ne!(rig.pad_color(1, 2), 0);
+    assert_eq!((rig.pad_color(0, 2), rig.pad_color(7, 2)), (0, 0));
+    assert_ne!(rig.pad_color(0, 7), 0, "the section Chain");
+    let strips = jam_surface::fader_configs(rig.ctx()).unwrap();
+    assert_eq!((strips[0].color, strips[7].color), (0, 0));
+
+    // An 8-column page (Mini 1, 6 rows, row 2 active): pad columns 1-8 in rows 2-7, strips 1-8,
+    // row 1 the page list, row 8 pads 1-4 the active row's context buttons; no new show
+    rig.app.update_model(&mini_report(1, 6, 2));
+    rig.advance(60);
+    let model = client.borrow().model().clone();
+    assert_eq!((model.columns, model.rows, model.slots.len(), model.after_grid().len()), (8, 6, 72, 24));
+    assert_eq!(model.after_grid()[2 * 4].name, "Btn 1");
+    let blue = palette_index(rig.ctx(), Rgb::new(0, 80, 255));
+    for y in 1..7 {
+        assert_ne!(rig.pad_color(0, y), 0, "pad column 1, row {y}");
+        assert_ne!(rig.pad_color(7, y), 0, "pad column 8, row {y}");
+    }
+    use drivenbymoss::controller::maschine::core::colors::COLOR_AMBER_LO;
+    assert_eq!(rig.pad_color(0, 0), COLOR_AMBER_LO, "the page list");
+    assert_ne!(rig.pad_color(1, 0), COLOR_AMBER_LO, "the current page");
+    for x in 0..4 {
+        assert_ne!(rig.pad_color(x, 7), 0, "context button {x}");
+    }
+    assert_eq!(rig.pad_color(1, 7), blue, "the active row's context buttons in the cells' colour");
+    for x in 4..8 {
+        assert_eq!(rig.pad_color(x, 7), 0, "pad {x} of row 8 is dark");
+    }
+    let strips = jam_surface::fader_configs(rig.ctx()).unwrap();
+    assert_eq!(strips.iter().map(|s| s.value).collect::<Vec<_>>(), [64, 64, 64, 64, 64, 64, 64, 127]);
+    assert!(strips.iter().all(|s| s.color != 0));
+    assert!(shows(&rig).is_empty(), "a geometry change sends no show");
+
+    // Pads: cell row · 8 + column (both edges); row 8: the active row's buttons 8 · 6 + 2 · 4 + k;
+    // pads 5-8 of row 8 nothing; strip 1 is column 0 of the active row (cell 16), strip 8 cell 23
+    rig.pad(0, 1);
+    rig.pad(7, 6);
+    rig.pad(1, 7);
+    rig.pad(5, 7);
+    for strip in [0u8, 7] {
+        rig.cc(JAM_FADER_TOUCH1 + strip, 127);
+        rig.cc(JAM_FADER1 + strip, 60);
+        rig.cc(JAM_FADER1 + strip, 64);
+        rig.cc(JAM_FADER_TOUCH1 + strip, 0);
+    }
+    rig.advance(30);
+    let press = |cell, value| cmd_text(Cmd::HostPageCellPress { cell, epoch: 3, value });
+    let touch = |cell, value| cmd_text(Cmd::HostPageCellTouch { cell, epoch: 3, value });
+    let turn = |cell| cmd_text(Cmd::HostPageCellTurn { cell, epoch: 3, unit: TurnUnit::Travel, resolution: Resolution::Normal, delta: 4 });
+    assert_eq!(
+        rig.host_commands(),
+        [press(0, true), press(0, false), press(47, true), press(47, false), press(57, true), press(57, false), touch(16, true), turn(16), touch(16, false), touch(23, true), turn(23), touch(23, false)]
+    );
+
+    // The context buttons follow the active row
+    rig.app.update_model(&mini_report(1, 6, 5));
+    rig.advance(30);
+    rig.pad(0, 7);
+    rig.advance(30);
+    assert_eq!(rig.host_commands(), [press(68, true), press(68, false)]);
+
+    // The encoder steps the Mini rows; at the last row the next host page (Mini 2, 4 rows)
+    rig.encoder(-1);
+    assert_eq!(rig.host_commands(), [cmd_text(Cmd::HostPageSet { set: 4 })]);
+    rig.encoder(1);
+    assert_eq!(rig.host_commands(), [cmd_text(Cmd::HostPagePage { end: PageEnd::First, page: 2 })]);
+    rig.app.update_model(&mini_report(2, 4, 0));
+    rig.advance(30);
+    // (the cells of the 6-row page beyond 48 stay until the host reports them empty)
+    assert_eq!(client.borrow().model().slot(32).map(|s| s.name.as_str()), Some("Btn 1"));
+    assert_ne!(rig.pad_color(0, 4), 0, "row 3");
+    assert_eq!(rig.pad_color(0, 5), 0, "4 rows");
+    rig.pad(3, 7);
+    rig.advance(30);
+    assert_eq!(rig.host_commands(), [press(35, true), press(35, false)]);
+    // Select + PAGE: the sections (row 8 has the buttons)
+    rig.cc(JAM_SELECT, 127);
+    rig.press(JAM_LEFT);
+    rig.cc(JAM_SELECT, 0);
+    rig.advance(30);
+    assert_eq!(rig.host_commands(), [cmd_text(Cmd::HostPageSection { section: 0 })]);
+    assert!(jam_surface::is_active(rig.ctx()));
+
+    // Back to a 6-column page: the old layout, the sections in row 8
+    rig.app.update_model(&grid_report(1, 0, 1));
+    rig.advance(60);
+    assert_eq!(client.borrow().model().columns, 6);
+    assert_eq!((rig.pad_color(0, 2), rig.pad_color(7, 2)), (0, 0));
+    assert_ne!(rig.pad_color(0, 7), 0, "the section Chain");
+    rig.pad(0, 7);
+    rig.advance(30);
+    assert_eq!(rig.host_commands(), [cmd_text(Cmd::HostPageSection { section: 0 })]);
+    let strips = jam_surface::fader_configs(rig.ctx()).unwrap();
+    assert_eq!((strips[0].color, strips[7].color), (0, 0));
+    assert!(shows(&rig).is_empty());
+}
+
+#[test]
+fn mini_pages_on_the_host_page_strips() {
+    let mut rig = Rig::strips();
+    // An 8-column page of one Mini row (the strips' show asks for 1 row): strips 1-8
+    rig.app.update_model(&mini_report(1, 1, 0));
+    rig.advance(60);
+    let strips = jam_surface::fader_configs(rig.ctx()).unwrap();
+    assert_eq!(strips.iter().map(|s| s.value).collect::<Vec<_>>(), [64, 64, 64, 64, 64, 64, 64, 127]);
+    for strip in [0u8, 7] {
+        rig.cc(JAM_FADER_TOUCH1 + strip, 127);
+        rig.cc(JAM_FADER1 + strip, 60);
+        rig.cc(JAM_FADER1 + strip, 64);
+        rig.cc(JAM_FADER_TOUCH1 + strip, 0);
+    }
+    rig.advance(30);
+    let commands = rig.host_commands();
+    let cells: Vec<_> = commands.iter().filter(|c| c.contains("CellTurn")).collect();
+    assert_eq!(cells, [&cmd_text(Cmd::HostPageCellTurn { cell: 0, epoch: 3, unit: TurnUnit::Travel, resolution: Resolution::Normal, delta: 4 }), &cmd_text(Cmd::HostPageCellTurn { cell: 7, epoch: 3, unit: TurnUnit::Travel, resolution: Resolution::Normal, delta: 4 })]);
+    // The grid keeps its view; the context buttons are bound nowhere
+    assert!(rig.ctx().views.is_active(Views::Chords));
+    // The encoder: one row a page, so the next page
+    rig.encoder(1);
+    assert_eq!(rig.host_commands(), [cmd_text(Cmd::HostPagePage { end: PageEnd::First, page: 2 })]);
+    // Back to 6 columns: strips 2-7
+    rig.app.update_model(&grid_report(1, 0, 1));
+    rig.advance(60);
+    let strips = jam_surface::fader_configs(rig.ctx()).unwrap();
+    assert_eq!((strips[0].color, strips[7].color), (0, 0));
+    assert!(shows(&rig).is_empty());
 }

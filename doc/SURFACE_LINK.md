@@ -139,7 +139,10 @@ SurfaceMapping::new(8, 8)                             // the JAM's
 
 A source can have a mapping of its own (`SurfaceClient::with_source_mapping`): the grid and the
 encoders follow the current source. The JAM gives the host's pages theirs (the Grid layout in
-pad columns 2-7, strips 2-7; HOST_PAGE_PLAN.md §5); the Electra's keep the one above.
+pad columns 2-7, strips 2-7; HOST_PAGE_PLAN.md §5); the Electra's keep the one above. A source
+can also have mappings per geometry (`SurfaceClient::with_columns_mapping`): the client takes the
+widest one for the current page's columns (the host's 8-column Mini pages: pad columns 1-8,
+strips 1-8; HOST_PAGE_PLAN.md §3.8).
 
 Plus, optionally, `touch_encoders` and `ui_colors`: palette indices for the row selectors,
 pages, navigation, selection and the "no provider" cross. Without them, the closest palette

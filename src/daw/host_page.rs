@@ -6,8 +6,9 @@
 //! the host's selection. The parser sets it; a page surface shows it through the host source
 //! (`framework::page_surface::host`). The host owns all of it: the core never changes it.
 
-/// The largest number of cells (8 x 8).
-pub const MAX_CELLS: usize = 64;
+/// The largest number of cells: the 8 x 8 grid block and the cells after it (zynthian's Mini
+/// pages: 4 context buttons a row, `columns * rows + row * 4 + k`, doc/HOST_PAGE_PLAN.md §3.8).
+pub const MAX_CELLS: usize = 8 * 8 + 8 * 4;
 /// The largest number of pages, control sets and sections.
 pub const MAX_ITEMS: usize = 256;
 

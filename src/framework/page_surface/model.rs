@@ -149,7 +149,8 @@ pub struct PageModel {
     /// The number of slot columns and rows (6x6 for the Electra, up to [`MAX_SIZE`]).
     pub columns: usize,
     pub rows: usize,
-    /// The `columns * rows` slots, row by row.
+    /// The `columns * rows` slots, row by row; a source may add slots after this grid block
+    /// (the host's Mini rows: their context buttons, [`PageModel::after_grid`]).
     pub slots: Vec<Slot>,
     /// The number of rows which form a control set (rows 1/2, 3/4 and 5/6 with 2).
     pub rows_per_set: usize,
@@ -199,6 +200,12 @@ impl PageModel {
     /// The ID of the slot at the row and column, if the page has it.
     pub fn slot_id(&self, row: usize, column: usize) -> Option<usize> {
         (row < self.rows && column < self.columns).then_some(row * self.columns + column).filter(|id| *id < self.slots.len())
+    }
+
+    /// The slots after the grid block (the host's context button cells of its Mini rows: 4 a row,
+    /// `columns * rows + row * 4 + k`); no pad or encoder of a mapping reaches them.
+    pub fn after_grid(&self) -> &[Slot] {
+        self.slots.get(self.columns * self.rows..).unwrap_or(&[])
     }
 
     /// The slot at the row and column.

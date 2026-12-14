@@ -97,6 +97,9 @@ impl Mode for MaschineParametersMode {
     fn on_activate(&mut self, ctx: &mut Ctx) {
         self.inner.on_activate(ctx);
         self.host_bound = false;
+        if let Some(grid) = self.host_grid.as_mut() {
+            grid.forget_notification();
+        }
         self.sync_binding(ctx);
     }
 

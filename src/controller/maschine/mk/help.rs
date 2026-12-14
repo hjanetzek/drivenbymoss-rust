@@ -27,6 +27,7 @@ use crate::framework::help::{automation, browsing, group_track_names, lines, on_
 use crate::framework::help_table::{IntoRes, NoHelp, Res};
 use crate::framework::ids::{ButtonId, Modes, Views};
 use crate::scale::Scales;
+use crate::framework::page_surface::host::MINI_COLUMNS;
 
 use super::command::trigger::{drum_view_state, play_view_state};
 use super::mode::browse::BrowseMode;
@@ -213,7 +214,7 @@ crate::help! {
         ArrowLeft .. ArrowRight => "Select the previous / next track (the encoder's)",
     }
     mode DeviceParams {
-        knobs => |ctx| if has_host_pages(ctx) { host_grid_knobs() } else { device_knobs(ctx) },
+        knobs => |ctx| if has_host_pages(ctx) { host_grid_knobs(ctx) } else { device_knobs(ctx) },
         MasterKnob => |ctx| has_host_pages(ctx).then_some("Turn: the previous / next row of the host's page; at its first / last row the previous / next page"),
         Shift + ArrowLeft .. ArrowRight => |ctx| if has_host_pages(ctx) { "The previous / next page of the host" } else { "The previous / next parameter page" },
         ArrowLeft .. ArrowRight => |ctx| if has_host_pages(ctx) { "The previous / next row of the host's page (across the pages)" } else { "The encoder: the previous / next parameter" },
@@ -283,7 +284,7 @@ const TAP_LONG: &str = "The transport's ▸ (STEP RIGHT): tap the tempo. Shift +
 const GRID_LONG: &str = "Grid: the grid editor of the step sequencer on the pads (Play and Drum view): pads 1-8 the resolution, 13/14 the page of the clip.";
 const PAGE_LONG: &str = "The arrows next to the displays (only with dbm-nihost: NI's driver keeps them): in the Parameters mode the previous / next device (with the host's pages: the previous / next page of the host), in the user mode the project / track parameters, while browsing the browser tab, else the previous / next clip slot of the selected track (Shift: the page).";
 const CONTROL_LONG: &str = "Control: add an instrument track; hold the transport's ◂ (Stop) and press Control: an audio track.";
-const HOST_GRID_LONG: &str = "Parameters with a host which has pages (zynthian): the host's pages in its Grid layout (rows of 6 cells, one control set a row): knobs 2-7 turn the cells of the active row (Shift: fine), knobs 1 and 8 have no function.\nThe displays: above knobs 2-7 the names (the host's selected cell marked with >) and values of the cells; above knob 1 the page and the row, above knob 8 their positions.\nThe encoder and ◂ ▸ under it: the previous / next row, at the first / last row of a page the previous page's last row / the next page; Shift + ◂ ▸: the page. The ◂ ▸ next to the displays: the previous / next page.";
+const HOST_GRID_LONG: &str = "Parameters with a host which has pages (zynthian): the host's pages in its Grid layout (rows of 6 cells, one control set a row): knobs 2-7 turn the cells of the active row (Shift: fine), knobs 1 and 8 have no function.\nThe displays: above knobs 2-7 the names (the host's selected cell marked with >) and values of the cells; above knob 1 the page and the row, above knob 8 their positions.\nAn 8-column page (zynthian's Mini pages, a row of 8 cells each): knobs 1-8 turn the 8 cells, the displays show all 8; the page and the row (names and positions) come as a notification when they change.\nThe encoder and ◂ ▸ under it: the previous / next row, at the first / last row of a page the previous page's last row / the next page; Shift + ◂ ▸: the page. The ◂ ▸ next to the displays: the previous / next page.";
 const STEP_LONG: &str = "Step: the step sequencer on the pads (Play and Drum view): the 16 steps of the last played note / the selected drum pad.\nGrid: its resolution and page. Shift + Select: the edit note mode (the knobs edit the pressed steps).";
 const BROWSE_LONG: &str = "Browse: the browser for the selected device (replace it), without a device: add one to the selected track.\nShift + Browse: insert a device before the selected one; Select + Browse: after it.\nWhile browsing: the knobs select in the filter columns and the results, the encoder in the selected column (◂ ▸), its push confirms, Browse discards.\nClip view: hold Browse + pad: browse for a clip.";
 const SAMPLING_LONG: &str = "Sampling: slice the selected audio clip to a drum machine. Shift + Sampling: to a sampler (multi-sample).";
@@ -553,8 +554,10 @@ fn page_button(ctx: &Ctx, next: bool) -> String {
 }
 
 /// The knobs of the parameters mode with the host's pages (the Grid layout).
-fn host_grid_knobs() -> Help {
-    Help::new("2-7: the 6 cells of the host's active row (Shift: fine); 1 and 8: nothing").with_long(HOST_GRID_LONG)
+fn host_grid_knobs(ctx: &Ctx) -> Help {
+    let mini = ext(ctx).host_grid.as_ref().is_some_and(|client| client.borrow().page_columns() >= MINI_COLUMNS);
+    let text = if mini { "1-8: the 8 cells of the host's active Mini row (Shift: fine)" } else { "2-7: the 6 cells of the host's active row (Shift: fine); 1 and 8: nothing" };
+    Help::new(text).with_long(HOST_GRID_LONG)
 }
 
 /// SCENE, PATTERN, NAVIGATE: a view on the pads.
