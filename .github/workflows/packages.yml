@@ -1,0 +1,51 @@
+# Packages: after the Linux CI (linux.yml) passed on a push to main, nura-builds (Alpine/
+# postmarketOS, aarch64 x86_64 armv7) and arch-builds (Arch Linux, x86_64 aarch64) package the
+# commit: repository_dispatch drivenbymoss-release {"ref": <SHA>} to each (ci/nura-dispatch.sh),
+# then the job waits for the run there ("drivenbymoss-release <SHA>") and fails with it. A commit
+# the recipe there is at or past (a repeated or late dispatch) builds nothing: a quick success.
+# Version there: 26.1.0_p<the commit's time> (26.1.0: Cargo.toml's version).
+# Secrets (fine-grained PATs, Contents read and write + Actions read on the builds repository):
+# NURA_DISPATCH_TOKEN (hjanetzek/nura-builds), ARCH_DISPATCH_TOKEN (hjanetzek/arch-builds);
+# without one, its job is a notice and nothing more.
+name: Packages
+
+on:
+  workflow_run:
+    workflows: [Linux]
+    types: [completed]
+    branches: [main]
+
+permissions: { contents: read }
+
+jobs:
+  nura-builds:
+    if: >-
+      github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'
+      && github.event.workflow_run.head_branch == 'main' && github.repository == 'hjanetzek/drivenbymoss-rust'
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    # queued, never cancelled (every push to main is published)
+    concurrency: { group: nura-builds-release, cancel-in-progress: false }
+    steps:
+      - uses: actions/checkout@v5
+        with: { ref: "${{ github.event.workflow_run.head_sha }}" }
+      - env:
+          TOKEN: ${{ secrets.NURA_DISPATCH_TOKEN }}
+          DISPATCH_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: ci/nura-dispatch.sh drivenbymoss-release drivenbymoss-release.yml
+
+  arch-builds:
+    if: >-
+      github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'
+      && github.event.workflow_run.head_branch == 'main' && github.repository == 'hjanetzek/drivenbymoss-rust'
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    concurrency: { group: arch-builds-release, cancel-in-progress: false }
+    steps:
+      - uses: actions/checkout@v5
+        with: { ref: "${{ github.event.workflow_run.head_sha }}" }
+      - env:
+          BUILDS_REPO: hjanetzek/arch-builds
+          TOKEN: ${{ secrets.ARCH_DISPATCH_TOKEN }}
+          DISPATCH_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: ci/nura-dispatch.sh drivenbymoss-release drivenbymoss-release.yml
