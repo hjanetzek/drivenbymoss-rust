@@ -16,7 +16,8 @@ use drivenbymoss::backend::{BackendCall, RecordedCalls, RecordingBackend};
 use drivenbymoss::controller::maschine::jam::surface_link as jam_surface;
 use drivenbymoss::framework::ctx::Ctx;
 use drivenbymoss::framework::ids::{Modes, Views};
-use drivenbymoss::framework::page_surface::view::palette_index;
+use drivenbymoss::framework::color::ColorRole;
+use drivenbymoss::framework::page_surface::view::{palette_index, palette_index_for_role};
 use drivenbymoss::framework::page_surface::{LinkState, Rgb, SlotKind};
 use drivenbymoss::protocol::{Cmd, HostPageLayout, PageEnd, Resolution, TurnUnit};
 
@@ -1057,7 +1058,16 @@ fn mini_pages_on_the_full_surface() {
     for x in 0..4 {
         assert_ne!(rig.pad_color(x, 7), 0, "context button {x}");
     }
-    assert_eq!(rig.pad_color(1, 7), blue, "the active row's context buttons in the cells' colour");
+    // The context buttons are toggles: Btn 1 on in the cells' colour, the others off a level lower
+    assert_eq!(rig.pad_color(0, 7), blue, "the active row's context button which is on in the cells' colour");
+    let blue_off = palette_index_for_role(rig.ctx(), Rgb::new(0, 80, 255), ColorRole::Inactive);
+    assert_ne!(blue_off, blue);
+    for x in 1..4 {
+        assert_eq!(rig.pad_color(x, 7), blue_off, "context button {x} is off");
+    }
+    rig.app.update_model("hostpage/cell/57/on 1\n");
+    rig.advance(30);
+    assert_eq!(rig.pad_color(1, 7), blue, "context button 2 switched on");
     for x in 4..8 {
         assert_eq!(rig.pad_color(x, 7), 0, "pad {x} of row 8 is dark");
     }
@@ -1159,4 +1169,55 @@ fn mini_pages_on_the_host_page_strips() {
     let strips = jam_surface::fader_configs(rig.ctx()).unwrap();
     assert_eq!((strips[0].color, strips[7].color), (0, 0));
     assert!(shows(&rig).is_empty());
+}
+
+/// The host's toggles and triggers on the full surface: off a level lower than on, also in the
+/// rows which are not active; the continuous cells as before.
+#[test]
+fn switches_on_the_full_surface_are_drawn_by_their_on_state() {
+    let mut rig = Rig::new(true);
+    rig.select_control();
+    // Row 0 (Mixer, grey: the whites) active: Level (selected), Balance, Mute (a toggle, no on
+    // reported), Panic (a trigger); cell c of row 0 is pad (c + 1, 1)
+    rig.app.update_model(&grid_report(1, 0, 0));
+    rig.advance(60);
+    let grey = Rgb::new(200, 200, 200);
+    let level = |rig: &mut Rig, role| palette_index_for_role(rig.ctx(), grey, role);
+    let (full, medium, dim) = (level(&mut rig, ColorRole::Normal), level(&mut rig, ColorRole::Inactive), level(&mut rig, ColorRole::Disabled));
+    assert!(full != medium && medium != dim && full != dim);
+    assert_eq!(rig.pad_color(2, 1), full, "a continuous cell unchanged");
+    assert_eq!((rig.pad_color(3, 1), rig.pad_color(4, 1)), (medium, medium), "the toggle and the trigger off");
+    // The toggle on, the trigger held
+    rig.app.update_model("hostpage/cell/2/on 1\nhostpage/cell/3/on 1\n");
+    rig.advance(30);
+    assert_eq!((rig.pad_color(3, 1), rig.pad_color(4, 1)), (full, full), "the toggle on, the trigger held");
+    assert_eq!(rig.pad_color(2, 1), full);
+    // Row 1 active: row 0 a level lower, an off switch there one more (the dim level)
+    rig.app.update_model("hostpage/cell/3/on 0\nhostpage/set/selected 1\nhostpage/row 1\nhostpage/cell/selected 6\n");
+    rig.advance(30);
+    assert_eq!((rig.pad_color(2, 1), rig.pad_color(3, 1), rig.pad_color(4, 1)), (medium, medium, dim), "an inactive row: continuous, on, off");
+    // A disabled toggle keeps the disabled look
+    rig.app.update_model("hostpage/cell/2/enabled 0\nhostpage/cell/2/on 1\n");
+    rig.advance(30);
+    assert_eq!(rig.pad_color(3, 1), dim);
+}
+
+/// The host page strips over a toggle or a trigger: the whole strip, on full, off a level lower;
+/// a continuous cell its value.
+#[test]
+fn the_strips_show_switches_on_or_off() {
+    let mut rig = Rig::strips();
+    rig.app.update_model("hostpage/set/selected 0\nhostpage/row 0\nhostpage/cell/selected 0\n");
+    rig.advance(60);
+    let grey = Rgb::new(200, 200, 200);
+    let full = palette_index_for_role(rig.ctx(), grey, ColorRole::Normal);
+    let medium = palette_index_for_role(rig.ctx(), grey, ColorRole::Inactive);
+    // Strips 2-7: cells 0-5 (Level, Balance, Mute, Panic, nothing, nothing)
+    let strips = jam_surface::fader_configs(rig.ctx()).unwrap();
+    let configs = |strips: &[drivenbymoss::controller::maschine::jam::surface::FaderConfig]| strips[1..5].iter().map(|s| (s.value, s.color)).collect::<Vec<_>>();
+    assert_eq!(configs(&strips), [(114, full), (64, full), (127, medium), (127, medium)]);
+    rig.app.update_model("hostpage/cell/2/on 1\nhostpage/cell/3/on 1\n");
+    rig.advance(30);
+    let strips = jam_surface::fader_configs(rig.ctx()).unwrap();
+    assert_eq!(configs(&strips), [(114, full), (64, full), (127, full), (127, full)]);
 }

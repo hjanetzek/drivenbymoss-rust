@@ -93,6 +93,10 @@ pub struct Slot {
     pub steps: u32,
     /// The state of a pad.
     pub on: bool,
+    /// True if the surfaces draw the slot by [`Slot::on`] (the host's toggles and triggers): off
+    /// a level dimmer than on, a strip lit or dim instead of a value bar, "On" / "Off" without
+    /// a value text. A source which keeps a pad's state in its colour leaves it false.
+    pub switch: bool,
     /// False if the slot is greyed out (e.g. no track at this position).
     pub enabled: bool,
     /// The control set of the slot (an index into [`PageModel::sets`]), if the model has sets.
@@ -100,6 +104,25 @@ pub struct Slot {
 }
 
 impl Slot {
+    /// The on state of a switch ([`Slot::switch`]), `None` for the other slots.
+    pub fn switch_state(&self) -> Option<bool> {
+        self.switch.then_some(self.on)
+    }
+
+    /// The value text, for a switch without one "On" or "Off".
+    pub fn display_text(&self) -> &str {
+        match self.switch_state() {
+            Some(on) if self.value_text.is_empty() => {
+                if on {
+                    "On"
+                } else {
+                    "Off"
+                }
+            }
+            _ => &self.value_text,
+        }
+    }
+
     /// True if only the value (and its text) differs.
     fn differs_in_value_only(&self, other: &Slot) -> bool {
         self.kind == other.kind
@@ -107,6 +130,7 @@ impl Slot {
             && self.color == other.color
             && self.steps == other.steps
             && self.on == other.on
+            && self.switch == other.switch
             && self.enabled == other.enabled
             && self.set == other.set
             && (self.value != other.value || self.value_text != other.value_text)

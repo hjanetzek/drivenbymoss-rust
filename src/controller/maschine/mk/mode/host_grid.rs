@@ -14,10 +14,10 @@
 //! - **Main encoder, ◂ ▸:** the previous / next row; at the first / last row of a page the
 //!   previous page's last row / the next page (`step_set_or_page`). Shift + ◂ ▸: the page.
 //! - **Displays:** above encoders 2-7 the names (the host's selected cell marked with `>`) and
-//!   the value texts of the cells; the columns of encoders 1 and 8 the page and row names and
-//!   their positions. On an 8-column page all 8 columns are cells; the page and the row (names
-//!   and positions) come as a notification when the row or the page changes (and when the
-//!   mode shows an 8-column page).
+//!   the value texts of the cells (a switch without one "On" / "Off"); the columns of encoders 1
+//!   and 8 the page and row names and their positions. On an 8-column page all 8 columns are
+//!   cells; the page and the row (names and positions) come as a notification when the row or
+//!   the page changes (and when the mode shows an 8-column page).
 //! - [`sync`] keeps `HostPageShow` on while the parameters mode is active.
 
 use super::{shorten_and_fix_ascii, with_display, MAIN_ENCODER};
@@ -131,11 +131,12 @@ impl HostGrid {
         (0..client.mapping().encoders.len())
             .map(|index| match client.encoder_column(index) {
                 Some(column) => match model.slot_id(model.active_row, column).and_then(|id| model.slot(id).map(|slot| (id, slot))) {
-                    // A relative cell (a Lua widget's knob) has no value text: its name only
+                    // A relative cell (a Lua widget's knob) has no value text: its name only; a
+                    // switch without one "On" / "Off"
                     Some((id, slot)) if slot.kind != crate::framework::page_surface::SlotKind::Empty && slot.enabled => {
                         let name = shorten_and_fix_ascii(&slot.name, 6);
                         let name = if model.selected_slot == Some(id) { format!(">{name}") } else { name };
-                        (name, shorten_and_fix_ascii(&slot.value_text, 6))
+                        (name, shorten_and_fix_ascii(slot.display_text(), 6))
                     }
                     _ => (String::new(), String::new()),
                 },

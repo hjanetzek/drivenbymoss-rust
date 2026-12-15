@@ -333,6 +333,29 @@ fn the_displays_show_the_cells_the_page_and_the_row() {
     assert_eq!(cells(&bottom), ["Mixer", "-7.0dB", "C", "Off", "Fire", "", "", "R1/3"], "{bottom}");
 }
 
+#[test]
+fn a_switch_without_a_value_text_shows_on_or_off() {
+    let mut rig = Rig::host_grid();
+    rig.advance(1500);
+    let cells = |line: &str| line.chars().collect::<Vec<_>>().chunks(7).map(|c| c.iter().collect::<String>().trim_end().to_string()).collect::<Vec<_>>();
+    // Row 0 without value texts: the toggle (no on reported: off) and the trigger "Off", the
+    // continuous cell blank
+    rig.app.update_model("hostpage/set/selected 0\nhostpage/row 0\nhostpage/cell/1/text \nhostpage/cell/2/text \nhostpage/cell/3/text \n");
+    rig.advance(30);
+    let (_, bottom) = rig.display();
+    assert_eq!(cells(&bottom), ["Mixer", "-6.0dB", "", "Off", "Off", "", "", "R1/3"], "{bottom}");
+    // On: the toggle by its value, the trigger while held
+    rig.app.update_model("hostpage/cell/2/on 1\nhostpage/cell/3/on 1\n");
+    rig.advance(30);
+    let (_, bottom) = rig.display();
+    assert_eq!(cells(&bottom), ["Mixer", "-6.0dB", "", "On", "On", "", "", "R1/3"], "{bottom}");
+    // The host's text wins
+    rig.app.update_model("hostpage/cell/2/text Muted\n");
+    rig.advance(30);
+    let (_, bottom) = rig.display();
+    assert_eq!(cells(&bottom), ["Mixer", "-6.0dB", "", "Muted", "On", "", "", "R1/3"], "{bottom}");
+}
+
 /// A page as zynthian's Grid mode reports it (zynthian-ui `dbm-grid`): 6 × 6 places, one set
 /// per row of the page (page 0: 2 rows, page 1: 5 rows); places below the page's rows have set
 /// -1. Page 0, row 0: a fader, a relative cell (a Lua widget's knob: no value, no text), a place

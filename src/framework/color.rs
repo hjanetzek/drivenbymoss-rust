@@ -67,6 +67,17 @@ pub enum ColorRole {
     Highlight,
 }
 
+impl ColorRole {
+    /// The role a level lower (e.g. a switch which is off); the dim level stays.
+    pub fn dimmer(self) -> ColorRole {
+        match self {
+            ColorRole::Highlight => ColorRole::Normal,
+            ColorRole::Normal => ColorRole::Inactive,
+            ColorRole::Inactive | ColorRole::Disabled => ColorRole::Disabled,
+        }
+    }
+}
+
 /// A value per role: the level offsets of a hue, or the indices of the whites.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct RoleLevels {

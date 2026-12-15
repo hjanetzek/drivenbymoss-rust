@@ -204,6 +204,12 @@ class MiniTest(unittest.TestCase):
         self.assertEqual((toggle.value, pages.screen.slot), (1, 6))
         out = self.report(view)
         self.assertEqual((out[M.HOST_SET_SELECTED], out[M.HOST_CELL_SELECTED], out[M.HOST_CELL_ON | 57 << 16]), (2, 22, True))
+        # A trigger (button 1) is on while held
+        self.assertFalse(out[M.HOST_CELL_ON | 56 << 16])
+        view.press(56, epoch, True)
+        self.assertTrue(self.report(view)[M.HOST_CELL_ON | 56 << 16])
+        view.press(56, epoch, False)
+        self.assertFalse(self.report(view)[M.HOST_CELL_ON | 56 << 16])
         view.turn(23, epoch, protocol.TurnUnit.DETENT, False, 10)
         self.assertEqual(pages.pages()[14][1].controls[7].text, "60 %")
         # Mini 2: 4 rows; the cells beyond (32 + 16 = 48) reported empty

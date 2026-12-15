@@ -76,6 +76,8 @@ class Control:
     fmt: Callable[[float], str] | None = None
     fired: int = 0
     """How often a trigger fired (tests)."""
+    held: bool = False
+    """A trigger held (pressed, not yet released)."""
     _travel: float = 0.0
     """The accumulated travel of a stepped controller."""
 
@@ -123,6 +125,12 @@ class Control:
         if self.integer:
             return f"{int(self.value)}{self.unit}"
         return f"{self.value:.3g}{self.unit}"
+
+    @property
+    def on(self) -> bool:
+        """``HostCellOn``: a toggle by its value, a trigger while held (the core draws both by
+        it, off dimmed)."""
+        return (self.toggle and self.value > self.minimum) or (self.trigger and self.held)
 
     def set(self, value: float) -> None:
         value = min(self.maximum, max(self.minimum, value))
@@ -397,6 +405,8 @@ class HostPageView:
         self._generation = None
         self.dropped = 0
         """Cell commands of another epoch (tests)."""
+        self._held: dict[int, Control] = {}
+        """The triggers held, by cell: a release reaches the one its press did, of any epoch."""
 
     # Layout
 
@@ -586,7 +596,7 @@ class HostPageView:
             put(M.HOST_CELL_VALUE | base, control.fraction)
             put(M.HOST_CELL_TEXT | base, control.text)
             put(M.HOST_CELL_STEPS | base, control.steps)
-            put(M.HOST_CELL_ON | base, control.toggle and control.value > control.minimum)
+            put(M.HOST_CELL_ON | base, control.on)
             put(M.HOST_CELL_ENABLED | base, True)
             put(M.HOST_CELL_SET | base, index)
             if place[0] == screen.page and cell % CELLS_PER_SET == screen.slot:
@@ -648,7 +658,7 @@ class HostPageView:
             put(M.HOST_CELL_VALUE | base, control.fraction)
             put(M.HOST_CELL_TEXT | base, control.text)
             put(M.HOST_CELL_STEPS | base, control.steps)
-            put(M.HOST_CELL_ON | base, control.toggle and control.value > control.minimum)
+            put(M.HOST_CELL_ON | base, control.on)
             put(M.HOST_CELL_ENABLED | base, True)
             put(M.HOST_CELL_SET | base, r)
             if not button and (global_index, slot) == (screen.page, screen.slot):
@@ -684,8 +694,13 @@ class HostPageView:
         return True
 
     def press(self, cell: int, epoch: int, pressed: bool) -> bool:
+        if not pressed:
+            held = self._held.pop(cell, None)
+            if held is not None:
+                held.held = False
+            return True
         place = self._control(cell, epoch)
-        if place is None or not pressed:
+        if place is None:
             return True
         global_index, control = place
         # A tap selects the page and the controller on the screen, then acts by its kind
@@ -698,6 +713,9 @@ class HostPageView:
             self.pages.select_on_screen(global_index, cell % self.columns % CELLS_PER_SET)
         if control is not None:
             control.press()
+            if control.trigger:
+                control.held = True
+                self._held[cell] = control
         return True
 
     def reset(self, cell: int, epoch: int) -> bool:

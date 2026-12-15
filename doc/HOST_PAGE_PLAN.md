@@ -327,7 +327,7 @@ cycles through them".
 | 0x0C13 | `HostCellValue` | `/hostpage/cell/{cell}/value` | f64 0..1 |
 | 0x0C14 | `HostCellText` | `/hostpage/cell/{cell}/text` | text |
 | 0x0C15 | `HostCellSteps` | `/hostpage/cell/{cell}/steps` | int (list items) |
-| 0x0C16 | `HostCellOn` | `/hostpage/cell/{cell}/on` | bool |
+| 0x0C16 | `HostCellOn` | `/hostpage/cell/{cell}/on` | bool: a toggle (3) on, a trigger (4) held; never reported: off (§5.3) |
 | 0x0C17 | `HostCellEnabled` | `/hostpage/cell/{cell}/enabled` | bool |
 | 0x0C18 | `HostCellSet` | `/hostpage/cell/{cell}/set` | int (-1 none) |
 | 0x0C20 | `HostSetCount` | `/hostpage/set/count` | int |
@@ -548,6 +548,26 @@ covered places kind 0 and disabled (the JAM's strips and the Mk2's encoders do n
 middle and sends the travel, the Mk2 shows the name and sends the detents; touch on / off from
 both. Pad cells on the JAM's full surface send `HostPageCellPress` true and false for every hold.
 
+### 5.3 The on state of toggles and triggers
+
+The host reports the on state (`HostCellOn`) of its **toggles** (kind 3: on = the value ≠ its
+minimum) and **triggers** (kind 4, momentary: on while held); the reference host
+(`bindings/python/dbm_host/host_page.py`, `Control.on`) does so for its toggles and triggers,
+the Mini sections' context buttons included. The core draws these cells by it (`Slot::switch`,
+set by `HostSource` for kinds 3 and 4; the Electra's sources keep a pad's state in its colour and
+leave it off); a cell whose on state was never reported is off. **The host reports the cell's
+colour as it is and does not dim an off toggle itself** (the core would dim it twice).
+
+| Surface | On | Off |
+|---|---|---|
+| JAM full surface (pads, also the row-8 context buttons) | the level of its place: full (normal), in a row which is not active medium (inactive), selected pale | a level lower: medium in the active row, dim (the disabled level) in the other rows; never brighter than an on cell of any row |
+| JAM strips (full surface, host page strips) | the whole strip lit, full | the whole strip lit, medium |
+| Mk2 displays | the host's value text; without one "On" | the host's value text; without one "Off" |
+
+Continuous cells (faders, lists, relative) are drawn as before; a disabled cell keeps its
+disabled look (dim on the JAM). Kind 6 (action, a path) has no on state and is drawn in its
+colour.
+
 ## 6. Relation to the Electra path (brainstorm A/B/C)
 
 - This plan is the DrivenByMoss half of **path B** (and of C's UI part): zynthian owns the model
@@ -681,7 +701,7 @@ Only after `HostPageShow` on (and until off); everything again after `HostPageSh
 | `/hostpage/cell/{c}/name`, `/text`, `/value` | text, text, f64 | `cell_name`, `cell_value_text`, `cell_fraction` |
 | `/hostpage/cell/{c}/color` | color | the section colour |
 | `/hostpage/cell/{c}/steps` | int | the number of values of a stepped cell: list items, 2 for a toggle, max − min + 1 for an integer (0 otherwise), as the reference host |
-| `/hostpage/cell/{c}/on` | bool | a toggle: value ≠ min |
+| `/hostpage/cell/{c}/on` | bool | a toggle: value ≠ min; a trigger (a momentary pad): while held. The colour stays the cell's own: the core dims an off toggle / trigger (§5.3), the host doesn't |
 | `/hostpage/cell/{c}/enabled` | bool | `GridCell.enabled` |
 | `/hostpage/cell/{c}/set` | int | the index of the cell's zynthian page among the shown ones (-1 none) |
 | `/hostpage/set/count`, `/hostpage/set/{s}/name`, `/section`, `/color` | int, text, int, color | the shown zynthian pages: title, section index, section colour |

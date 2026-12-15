@@ -13,8 +13,10 @@
 //! made of hues × levels (NI's) the view gives the role of each part ([`ColorRole`]): a normal
 //! slot full, the selected slot pale (highlight), a disabled or covered slot dim, the inactive
 //! row and page selectors medium; with explicit control sets the cells outside the active set
-//! medium too, and the sections in their colours (the active one full). Other palettes take the nearest entry and draw disabled and
-//! covered slots off (as before).
+//! medium too, and the sections in their colours (the active one full). A switch
+//! ([`super::Slot::switch`], the host's toggles and triggers) which is off is a level lower than
+//! its place gives (full → medium, medium → dim), so it stays below an on switch of any row.
+//! Other palettes take the nearest entry and draw disabled and covered slots off (as before).
 //!
 //! [`ColorManager::direct_color_id_for_role`]: crate::framework::color::ColorManager::direct_color_id_for_role
 
@@ -138,6 +140,8 @@ impl PageSurfaceView {
                                 } else {
                                     ColorRole::Normal
                                 };
+                                // A switch which is off a level lower (below the inactive rows' on)
+                                let role = if slot.switch_state() == Some(false) { role.dimmer() } else { role };
                                 let color = palette_index_for_role(ctx, slot.color, role);
                                 // Black slots (e.g. a pad which is off) are still visible
                                 let color = if color == 0 { ui_color(ui.black_slot, NAVIGATION, ColorRole::Inactive) } else { color };

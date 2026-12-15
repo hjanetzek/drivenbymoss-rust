@@ -176,7 +176,9 @@ pub fn page_model(page: &HostPage) -> PageModel {
             value: cell.value.clamp(0.0, 1.0) as f32,
             value_text: cell.text.clone(),
             steps: cell.steps.max(0) as u32,
+            // Toggles (on: the value) and triggers (on while held): drawn by the on state
             on: cell.on,
+            switch: matches!(cell.kind, 3 | 4),
             enabled: cell.enabled && kind != SlotKind::Empty,
             set: index(cell.set, model.sets.len()),
         };

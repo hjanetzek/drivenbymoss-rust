@@ -338,7 +338,7 @@ pub fn knob_slot_model(control: &ViewControl, value_id: &str) -> Slot {
             _ => (SlotKind::Fader, 0, normalized(value.value), false),
         }
     };
-    Slot { kind, name, color: control.color, value: value_01, value_text: value.text, steps, on, enabled: control.visible, set: None }
+    Slot { kind, name, color: control.color, value: value_01, value_text: value.text, steps, on, switch: false, enabled: control.visible, set: None }
 }
 
 #[cfg(test)]

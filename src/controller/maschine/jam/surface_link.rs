@@ -57,9 +57,10 @@ use crate::framework::ctx::Ctx;
 use crate::framework::ids::{ButtonId, ContinuousId, Modes, Views};
 use crate::controller::maschine::core::colors;
 use crate::framework::page_surface::client::{EncoderFunction, EncoderKind, PadFunction, SharedClient, SurfaceClient, SurfaceMapping, UiColors};
-use crate::framework::page_surface::view::{palette_index, state_text, PageSurfaceMode, PageSurfaceView};
+use crate::framework::page_surface::view::{palette_index, palette_index_for_role, state_text, PageSurfaceMode, PageSurfaceView};
 use crate::framework::page_surface::host::{HostSource, GRID_COLUMNS, MINI_COLUMNS};
-use crate::framework::page_surface::{ColorDepth, Input, LinkState, PageSource, SlotKind};
+use crate::framework::color::ColorRole;
+use crate::framework::page_surface::{ColorDepth, Input, LinkState, PageSource, Slot, SlotKind};
 use crate::framework::surface_link::{LinkSource, DEFAULT_LINK};
 use crate::framework::value_changer::RelativeEncoding;
 use crate::midi::ButtonEvent;
@@ -462,11 +463,16 @@ pub fn fader_configs(ctx: &Ctx) -> Option<[FaderConfig; 8]> {
         return None;
     };
     let client = client.borrow();
-    Some(std::array::from_fn(|index| match client.encoder_value(index) {
+    Some(std::array::from_fn(|index| match (client.encoder_value(index), client.encoder_slot(index).and_then(Slot::switch_state)) {
         // A relative cell (e.g. a Lua widget's knob) has no value: a dot in the middle
-        Some((_, color)) if client.encoder_slot_kind(index) == Some(SlotKind::Relative) => FaderConfig::new(FaderConfig::TYPE_DOT, palette_index(ctx, color), 64),
-        Some((value, color)) => FaderConfig::new(FaderConfig::TYPE_SINGLE, palette_index(ctx, color), value),
-        None => FaderConfig::new(FaderConfig::TYPE_SINGLE, 0, 0),
+        (Some((_, color)), _) if client.encoder_slot_kind(index) == Some(SlotKind::Relative) => FaderConfig::new(FaderConfig::TYPE_DOT, palette_index(ctx, color), 64),
+        // A switch (a toggle, a trigger): the whole strip, on full, off a level lower (as its pad)
+        (Some((_, color)), Some(on)) => {
+            let role = if on { ColorRole::Normal } else { ColorRole::Normal.dimmer() };
+            FaderConfig::new(FaderConfig::TYPE_SINGLE, palette_index_for_role(ctx, color, role), 127)
+        }
+        (Some((value, color)), None) => FaderConfig::new(FaderConfig::TYPE_SINGLE, palette_index(ctx, color), value),
+        (None, _) => FaderConfig::new(FaderConfig::TYPE_SINGLE, 0, 0),
     }))
 }
 

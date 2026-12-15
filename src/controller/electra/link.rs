@@ -158,6 +158,7 @@ pub fn build_model(ctx: &Ctx) -> PageModel {
                 value_text: text(control.value_label).unwrap_or_default(),
                 steps: preset.steps,
                 on: false,
+                switch: false,
                 enabled,
                 set: None,
             };

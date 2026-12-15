@@ -704,16 +704,20 @@ impl SurfaceClient {
         }
     }
 
-    /// The kind of the slot an encoder turns (the active row's cell or the selected one), `None`
-    /// without one.
-    pub fn encoder_slot_kind(&self, index: usize) -> Option<super::SlotKind> {
+    /// The slot an encoder turns (the active row's cell or the selected one), `None` without one.
+    pub fn encoder_slot(&self, index: usize) -> Option<&super::Slot> {
         let model = self.model();
         let id = match self.encoder_function(index)? {
             EncoderFunction::RowSlot(column) => self.row_slot(column)?,
             EncoderFunction::Selected { .. } => model.selected_slot?,
             _ => return None,
         };
-        model.slot(id).map(|slot| slot.kind)
+        model.slot(id)
+    }
+
+    /// The kind of the slot an encoder turns, `None` without one.
+    pub fn encoder_slot_kind(&self, index: usize) -> Option<super::SlotKind> {
+        self.encoder_slot(index).map(|slot| slot.kind)
     }
 
     /// The value of an encoder for its LEDs (0..127), `None` if it has nothing.
