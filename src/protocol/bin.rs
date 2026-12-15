@@ -21,6 +21,11 @@ pub const MAGIC: [u8; 4] = *b"DBM1";
 pub const VERSION_MAJOR: u16 = 1;
 /// IDs added.
 pub const VERSION_MINOR: u16 = 0;
+/// Behaviours of the core a host can test for, independent of the protocol version (e.g. to
+/// stop doing something itself that a newer core does): only ever appended.
+/// - `hostCellOnDrawn`: the core draws a host page switch cell by its `HostCellOn` (an off one
+///   dimmed), so the host reports the cell's colour undimmed (doc/HOST_PAGE_PLAN.md §5.3).
+pub const CORE_CAPABILITIES: &[&str] = &["hostCellOnDrawn"];
 pub const HEADER_SIZE: usize = 8;
 pub const RECORD_SIZE: usize = 24;
 

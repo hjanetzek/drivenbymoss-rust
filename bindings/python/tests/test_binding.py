@@ -100,6 +100,9 @@ class BindingTest(unittest.TestCase):
         app.tick()
         return app, backend
 
+    def test_core_capabilities(self):
+        self.assertIn("hostCellOnDrawn", protocol.CORE_CAPABILITIES)
+
     def test_version_and_controllers(self):
         self.assertRegex(drivenbymoss.version(), r"^\d+\.\d+")
         models = [c["model"] for c in drivenbymoss.list_controllers()]

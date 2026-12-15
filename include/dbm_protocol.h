@@ -19,6 +19,9 @@
 #define DBM_HEADER_SIZE 8
 #define DBM_RECORD_SIZE 24
 
+/* The core's capabilities (bin::CORE_CAPABILITIES): defined when the core has them */
+#define DBM_CORE_CAPABILITY_HOST_CELL_ON_DRAWN 1
+
 /* The value types of a record */
 #define DBM_TYPE_NONE 0
 #define DBM_TYPE_BOOL 1

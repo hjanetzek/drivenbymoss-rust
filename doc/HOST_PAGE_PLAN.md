@@ -666,6 +666,11 @@ zynthian's control grid. The reference is the simulated host in
 `bindings/python/dbm_host/host_page.py` (P5): the same reports and the same command handling, with
 a simulated screen in place of zynthian's.
 
+A host which must also work with older cores tests for this behaviour in the binding:
+`"hostCellOnDrawn" in getattr(protocol, "CORE_CAPABILITIES", ())` (Python; C:
+`DBM_CORE_CAPABILITY_HOST_CELL_ON_DRAWN`, Java: `Protocol.CORE_CAPABILITIES`). Without it the
+core draws switches by their colour only, so such a host dims off switches itself.
+
 ### 12.1 What zynthian-ui must provide
 
 1. **Pages without Qt:** the page list of a chain (chain controllers by 4, then each processor's

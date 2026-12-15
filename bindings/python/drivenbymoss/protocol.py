@@ -24,6 +24,8 @@ VERSION_MINOR = 0
 HASH = 0x280b01ec006dae8e
 HEADER_SIZE = 8
 RECORD_SIZE = 24
+# The core's behaviours a host can test for ("x" in getattr(protocol, "CORE_CAPABILITIES", ()))
+CORE_CAPABILITIES = frozenset({"hostCellOnDrawn"})
 
 # The value types of a record
 T_NONE = 0

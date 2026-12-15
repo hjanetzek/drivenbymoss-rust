@@ -196,6 +196,8 @@ pub fn c_header() -> String {
 #define DBM_HEADER_SIZE {header}
 #define DBM_RECORD_SIZE {record}
 
+/* The core's capabilities (bin::CORE_CAPABILITIES): defined when the core has them */
+{caps}
 /* The value types of a record */
 "#,
         major = bin::VERSION_MAJOR,
@@ -203,6 +205,7 @@ pub fn c_header() -> String {
         hash = super::protocol_hash(),
         header = bin::HEADER_SIZE,
         record = bin::RECORD_SIZE,
+        caps = bin::CORE_CAPABILITIES.iter().map(|c| format!("#define DBM_CORE_CAPABILITY_{} 1\n", upper_snake(c))).collect::<String>(),
     );
     for (i, name) in ty::NAMES.iter().enumerate() {
         let _ = writeln!(o, "#define DBM_TYPE_{} {i}", name.to_uppercase());
@@ -792,6 +795,8 @@ VERSION_MINOR = {minor}
 HASH = 0x{hash:016x}
 HEADER_SIZE = {header}
 RECORD_SIZE = {record}
+# The core's behaviours a host can test for ("x" in getattr(protocol, "CORE_CAPABILITIES", ()))
+CORE_CAPABILITIES = frozenset({{{caps}}})
 
 "#,
         major = bin::VERSION_MAJOR,
@@ -799,6 +804,7 @@ RECORD_SIZE = {record}
         hash = super::protocol_hash(),
         header = bin::HEADER_SIZE,
         record = bin::RECORD_SIZE,
+        caps = bin::CORE_CAPABILITIES.iter().map(|c| format!("\"{c}\"")).collect::<Vec<_>>().join(", "),
     );
     o.push_str("# The value types of a record\n");
     for (i, name) in ty::NAMES.iter().enumerate() {
@@ -965,6 +971,8 @@ public final class Protocol
     public static final long HASH          = 0x{hash:016x}L;
     public static final int  HEADER_SIZE   = {header};
     public static final int  RECORD_SIZE   = {record};
+    /** The core's behaviours a host can test for (bin::CORE_CAPABILITIES). */
+    public static final java.util.Set<String> CORE_CAPABILITIES = java.util.Set.of({caps});
 
     // The value types of a record
 "#,
@@ -973,6 +981,7 @@ public final class Protocol
         hash = super::protocol_hash(),
         header = bin::HEADER_SIZE,
         record = bin::RECORD_SIZE,
+        caps = bin::CORE_CAPABILITIES.iter().map(|c| format!("\"{c}\"")).collect::<Vec<_>>().join(", "),
     );
     for (i, name) in ty::NAMES.iter().enumerate() {
         let _ = writeln!(o, "    public static final int T_{} = {i};", name.to_uppercase());
