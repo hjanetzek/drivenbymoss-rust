@@ -23,6 +23,7 @@ import time
 from dataclasses import dataclass
 from typing import Callable
 
+from sim_common import state as sim_state
 from sim_common.midi import MidiParser
 
 from . import layout, ni, templates
@@ -64,6 +65,9 @@ NIHOST_MODELS = ("mk2", "jam")
 # The models with the MCU text display (two displays)
 MCU_MODELS = ("mk2", "mk3")
 # The controls which send but have no LED
+# The push of an encoder (its template id -> the push button's template id)
+PUSH_OF = {"Dial": "Push", "EncBrowse": "PshBrowse", "Encoder": "EncoderPush", "Navigation": "Navigation Push"}
+STRIP_TYPES = ("single", "dot", "pan", "dual")
 NO_LED = ("Push", "PshBrowse", "CapBrowse", "EncoderPush", "EncoderCap", "Navigation Push", "Navigation Touch", "TouchstripCap")
 
 
@@ -116,6 +120,12 @@ class MaschineDevice:
         self.listeners: list[Callable[[str], None]] = []
         self.monitor: Callable[[str, str, bytes, str], None] | None = None
         self.unknown: list[bytes] = []
+        self.pressed: set[int] = set()
+        """The keys of the buttons and pads the simulator holds pressed (clicks, actions)."""
+        self.touched: set[int] = set()
+        """The keys of the encoders the simulator touches."""
+        self.last_receive: float | None = None
+        """The clock of the last MIDI from the DAW (wait_idle of the control socket)."""
         self.mirroring = False
         """The device mirrors a real one: it answers no query (the core talks to the hardware)."""
         # (status kind 0x90/0xB0/0xA0, channel, number) -> (control, template, role) of the
@@ -229,6 +239,10 @@ class MaschineDevice:
         self._button(key, False)
 
     def _button(self, key: int, down: bool) -> None:
+        if down:
+            self.pressed.add(key)
+        else:
+            self.pressed.discard(key)
         if key == self.shift_key:
             # Not in the template: the Mk2 sends it as DrivenByMoss SysEx, the JAM as NI's SysEx;
             # the LED is lit by the host (dbm-nihost)
@@ -250,6 +264,10 @@ class MaschineDevice:
     def touch_encoder(self, key: int, touched: bool) -> None:
         control = self.by_key.get(key)
         if control and control.touch and self._can_send(control.touch):
+            if touched:
+                self.touched.add(key)
+            else:
+                self.touched.discard(key)
             t = self.inputs[control.touch]
             self.send_control(t, t.on if touched else t.off)
 
@@ -260,6 +278,7 @@ class MaschineDevice:
         control = self.by_key.get(key)
         t = self.template(control) if control else None
         if t is not None:
+            self.pressed.add(key)
             self.send_control(t, max(1, min(127, int(velocity))))
 
     def pad_pressure(self, key: int, pressure: int) -> None:
@@ -274,6 +293,7 @@ class MaschineDevice:
         control = self.by_key.get(key)
         t = self.template(control) if control else None
         if t is not None:
+            self.pressed.discard(key)
             self.send_control(t, 0)
 
     def touch_strip(self, index: int, touched: bool) -> None:
@@ -299,6 +319,15 @@ class MaschineDevice:
             return
         self.touch_strip(index, True)
         self.send_control(self.inputs[strip.template], value)
+
+    def push_of(self, encoder: layout.Control) -> layout.Control | None:
+        """The push button of an encoder (None: it has none)."""
+        push = PUSH_OF.get(encoder.template)
+        return next((c for c in self.controls if c.kind == "button" and push and c.template == push), None)
+
+    def can_touch(self, encoder: layout.Control) -> bool:
+        """The encoder sends its touch (the template enables it, or --send-disabled)."""
+        return bool(encoder.touch) and self._can_send(encoder.touch)
 
     def _strip_control(self, index: int) -> layout.Control | None:
         return next((c for c in self.controls if c.kind == "strip" and c.index == index), None)
@@ -354,6 +383,7 @@ class MaschineDevice:
     # MIDI from the DAW
 
     def receive(self, data: bytes, port: str = OUT_PORT) -> None:
+        self.last_receive = self.clock()
         for message in self.parser.feed(data):
             self.handle_message(message, port)
 
@@ -501,3 +531,42 @@ class MaschineDevice:
     def meter_leds(self, index: int) -> int:
         """The number of lit LEDs of a level meter (0 left, 1 right)."""
         return (self.meters[index] * METER_LEDS + 63) // 127
+
+    # ------------------------------------------------------------------------------------------
+    # The state dump (--dump, the control socket; README "State dump")
+
+    def dump_state(self) -> dict:
+        """The device's state (not pixels) as the documented JSON object."""
+        hexc = sim_state.hex_rgb
+        state = sim_state.header(self.model)
+        state["attached"] = self.present
+        state["pads"] = [[None if c is None else {"value": self.leds.get(c.key, 0), "rgb": hexc(self.led_rgb(c.key)),
+                                                  "pressed": c.key in self.pressed} for c in row]
+                         for row in sim_state.pad_grid(self.controls)]
+        buttons = {}
+        names = sim_state.button_names(self.controls)
+        name_of = {c.key: name for name, c in names.items()}
+        for name, c in names.items():
+            value = (127 if self.shift_down else 0) if c.key == self.shift_key else self.leds.get(c.key, 0)
+            has_led = c.key == self.shift_key or self._led_template(c) is not None
+            buttons[name] = {"value": value, "palette": bool(c.rgb), "led": has_led, "rgb": hexc(self.led_rgb(c.key)),
+                             "pressed": c.key in self.pressed}
+        state["buttons"] = buttons
+        encoders = {}
+        for name, c in sim_state.control_names(self.controls, "encoder").items():
+            push = self.push_of(c)
+            encoders[name] = {"touch": self.can_touch(c), "touched": c.key in self.touched,
+                              "push": None if push is None else name_of[push.key]}
+        state["encoders"] = encoders
+        if self.model == "jam":
+            state["strips"] = [{"type": STRIP_TYPES[s.type] if 0 <= s.type < 4 else s.type, "colour": s.colour,
+                                "colour_rgb": hexc(ni.palette_rgb(s.colour)), "value": s.value, "dual_value": s.dual_value,
+                                "touched": s.touched, "leds": [hexc(ni.palette_rgb(v)) for v in self.strip_colours(i)]}
+                               for i, s in enumerate(self.strips)]
+            state["meters"] = [{"value": v, "leds": self.meter_leds(i)} for i, v in enumerate(self.meters)]
+        elif any(c.kind == "strip" for c in self.controls):
+            state["touchstrip"] = {"value": self.touchstrip, "touched": self.strips[0].touched,
+                                   "leds": sum(1 for v in self.strip_colours(0) if v)}
+        if self.model in MCU_MODELS:
+            state["displays"] = [{"labels": lines[0], "lines": lines[1:]} for lines in (self.display_lines(0), self.display_lines(1))]
+        return state

@@ -9,6 +9,9 @@ import os
 import sys
 
 from sim_common import app as sim_app
+from sim_common import script
+from sim_common.control import Controller, Session
+from sim_common.script import ScriptError
 
 from . import layout
 from .device import IN_PORT, OUT_PORT, MaschineDevice
@@ -30,12 +33,7 @@ def parse_args(argv=None):
                              "the core binds); NI's driver doesn't send them")
     parser.add_argument("--detached", action="store_true",
                         help="start without the device: no hello, no answer to the query (as dbm-nihost without the device)")
-    parser.add_argument("--tap", action="append", default=[], metavar="LABEL",
-                        help="for automated runs: press and release the button with this label after --action-delay "
-                             "(repeatable, in the order given)")
-    parser.add_argument("--latch", action="append", default=[], metavar="LABEL",
-                        help="for automated runs: press and hold the button with this label after --action-delay")
-    parser.add_argument("--action-delay", type=float, default=1.5, help="seconds before --tap / --latch (default 1.5)")
+    script.add_action_args(parser)
     sim_app.add_common_args(parser)
     return parser.parse_args(argv)
 
@@ -56,11 +54,9 @@ def main(argv=None) -> int:
     args = parse_args(argv)
     from sim_common.alsa_seq import READ_CAPS, WRITE_CAPS
 
-    from .qt_bridge import MaschineSimulator
-
-    app = sim_app.create_app("maschine_simulator")
     seq = None
     port_ids: dict[str, int] = {}
+    sim = None
 
     def send(data: bytes, port: str) -> None:
         # While mirroring a real device: to the host over the help socket (or dropped)
@@ -73,8 +69,32 @@ def main(argv=None) -> int:
                 sim.log(f"MIDI send failed: {ex}")
 
     device = MaschineDevice(args.model, send=send, send_disabled=args.send_disabled)
-    sim = MaschineSimulator(device)
-    sim.monitorVisible = args.monitor
+    if args.no_gui:
+        from sim_common.loop import PlainLoop
+        loop = PlainLoop()
+        sim = sim_app.HeadlessSim(device, loop, monitor=args.monitor)
+    else:
+        from sim_common.loop import QtLoop
+
+        from .qt_bridge import MaschineSimulator
+        app = sim_app.create_app("maschine_simulator")
+        loop = QtLoop(app)
+        sim = MaschineSimulator(device)
+        sim.monitorVisible = args.monitor
+
+    send_gone = [True]
+
+    def quit_run(gone: bool) -> None:
+        # The control socket's quit: with or without the device's gone message
+        send_gone[0] = gone
+        loop.quit()
+
+    session = Session(Controller(device, loop, log=sim.log, quit=quit_run), args)
+    try:
+        session.check()
+    except ScriptError as ex:
+        print(f"maschine_simulator: {ex}", file=sys.stderr)
+        return 2
 
     if not args.no_alsa:
         suffix = args.suffix
@@ -94,30 +114,16 @@ def main(argv=None) -> int:
     if not args.detached:
         device.attach()
 
-    if args.tap or args.latch:
-        from PySide6.QtCore import QTimer
-
-        def key_of(label: str) -> int:
-            matches = [c.key for c in device.controls if c.kind == "button" and label in (c.label, c.help_label)]
-            if not matches:
-                raise SystemExit(f"no button {label!r}")
-            return matches[0]
-
-        def act() -> None:
-            for label in args.latch:
-                device.press_button(key_of(label))
-            for label in args.tap:
-                device.press_button(key_of(label))
-                device.release_button(key_of(label))
-
-        QTimer.singleShot(int(args.action_delay * 1000), act)
-
     def cleanup() -> None:
-        device.detach()
+        if send_gone[0]:
+            device.detach()
         if seq:
             seq.close()
 
-    return sim_app.run(app, sim, os.path.join(os.path.dirname(__file__), "qml", "Main.qml"), args, cleanup=cleanup)
+    if args.no_gui:
+        return sim_app.run_headless(loop, sim, args, session=session, cleanup=cleanup)
+    return sim_app.run(app, sim, os.path.join(os.path.dirname(__file__), "qml", "Main.qml"), args, cleanup=cleanup,
+                       session=session)
 
 
 if __name__ == "__main__":

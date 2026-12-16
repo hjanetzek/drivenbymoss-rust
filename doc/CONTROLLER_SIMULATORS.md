@@ -325,6 +325,14 @@ move the selection of the host's simulated screen (printed as `host screen: …`
 dense|sparse`: the simulated DAW keeps snapshots (`dbm_host/snapshots.py`, HOST_BRIDGE_GUIDE.md
 §4.14); the JAM shows them with Select + SONG.
 
+**Scripted and remote-controlled runs** (Maschines and `midi_simulator`): `--tap TARGET[@600ms]`,
+`--latch`, `--strip N:VALUE` with `pad:R,C` targets (row 1 at the top), `--dump PATH` (the device
+model's state as JSON, at the end and on SIGUSR1), `--control PATH` (a Unix socket with JSON-line
+commands: press/tap/strip/encoder, `dump`, `dump_since`, `wait_idle`, `screenshot`, `quit`; client
+`tools/maschine_sim_ctl.py`) and `--no-gui` (no Qt imported, for a VM or CI). All share
+`sim_common/control.py` on a Qt or plain event loop (`sim_common/loop.py`); see the
+[simulators' README](../support/controller_simulator/README.md#automated-runs-the-state-dump-and-the-control-socket).
+
 **The Electra One** has no simulator of ours: the emulator of its real firmware (the electra-one
 project, `build/electra`, an ALSA client "Electra Controller") stands in for it. The runner then
 has two ports, for Port 1 (the controls) and CTRL (the SysEx API), and adds a small project (a

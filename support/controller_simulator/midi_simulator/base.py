@@ -15,6 +15,7 @@ import time
 from dataclasses import dataclass
 from typing import Callable
 
+from sim_common import state as sim_state
 from sim_common.midi import MidiParser
 from sim_common.palettes import velocity_rgb
 
@@ -107,6 +108,10 @@ class GridDevice:
         self.listeners: list[Callable[[str], None]] = []
         self.monitor: Callable[[str, str, bytes, str], None] | None = None
         self.unknown: list[bytes] = []
+        self.pressed: set[int] = set()
+        """The keys of the buttons the simulator holds pressed (clicks, actions)."""
+        self.last_receive: float | None = None
+        """The clock of the last MIDI from the host (wait_idle of the control socket)."""
         self.mode = ""
         """The mode the host selected (e.g. programmer mode), shown in the status."""
         self.bpm = 120.0
@@ -160,11 +165,13 @@ class GridDevice:
     def press_button(self, key: int) -> None:
         control = self.by_key.get(key)
         if control and control.number >= 0:
+            self.pressed.add(key)
             self._send(control, 127)
 
     def release_button(self, key: int) -> None:
         control = self.by_key.get(key)
         if control and control.number >= 0:
+            self.pressed.discard(key)
             self._send(control, 0, off=True)
 
     def press_pad(self, key: int, velocity: int) -> None:
@@ -227,6 +234,7 @@ class GridDevice:
 
     def receive(self, data: bytes, port: str | None = None) -> None:
         port = port or self.SEND_PORT
+        self.last_receive = self.clock()
         parser = self.parsers.setdefault(port, MidiParser())
         for message in parser.feed(data):
             self.handle_message(message, port)
@@ -333,3 +341,35 @@ class GridDevice:
             return {"hasValue": False, "value": 0.0, "touched": False, "bipolar": False, "dot": False, "name": "", "text": ""}
         return {"hasValue": True, "value": ring.value / 127.0, "touched": False, "bipolar": ring.mode == 3,
                 "dot": ring.mode == 1, "name": "", "text": str(ring.value)}
+
+    # ------------------------------------------------------------------------------------------
+    # The state dump (--dump, the control socket; README "State dump")
+
+    def dump_state(self) -> dict:
+        """The device's state (not pixels): the pads as rows and columns, the buttons by name with
+        their MIDI message, the encoders' and faders' values."""
+        hexc = sim_state.hex_rgb
+
+        def led(c: Control) -> dict:
+            entry = {"value": self.leds[c.key].value, "led": c.led, "rgb": hexc(self.led_rgb(c.key))}
+            if self.leds[c.key].anim_channel:
+                entry["animation"] = {"channel": self.leds[c.key].anim_channel, "value": self.leds[c.key].anim_value}
+            return entry
+
+        def message(c: Control) -> str:
+            return f"{c.msg} {c.channel + 1}:{c.number}" if c.number >= 0 else ""
+
+        state = sim_state.header(self.MODEL)
+        state["pads"] = [[None if c is None else dict(led(c), pressed=c.key in self.touches, midi=message(c)) for c in row]
+                         for row in sim_state.pad_grid(self.controls)]
+        state["buttons"] = {name: dict(led(c), pressed=c.key in self.pressed, midi=message(c))
+                            for name, c in sim_state.button_names(self.controls).items()}
+        state["encoders"] = {name: {"value": self.rings[c.key].value if c.key in self.rings else self.knob_values.get(c.key),
+                                    "ring_mode": self.rings[c.key].mode if c.key in self.rings else None, "midi": message(c)}
+                             for name, c in sim_state.control_names(self.controls, "encoder").items()}
+        faders = sim_state.control_names(self.controls, "fader")
+        if faders:
+            state["faders"] = {name: {"value": self.fader_values.get(c.key, 0), "midi": message(c)} for name, c in faders.items()}
+        if self.mode:
+            state["mode"] = self.mode
+        return state

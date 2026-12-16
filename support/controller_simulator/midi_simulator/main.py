@@ -9,6 +9,9 @@ import os
 import sys
 
 from sim_common import app as sim_app
+from sim_common import script
+from sim_common.control import Controller, Session
+from sim_common.script import ScriptError
 
 from . import DEVICES
 
@@ -22,6 +25,7 @@ def parse_args(argv=None):
                              "(\"... LPProMK3 MIDI\", \"Launch Control XL Launch Contro\"), \"numbered\" = \"... MIDI 1\"")
     parser.add_argument("--port-name", default=None, help="override the name of the port the core uses")
     parser.add_argument("--channel-pressure", action="store_true", help="send channel instead of poly aftertouch")
+    script.add_action_args(parser, strips=False)
     sim_app.add_common_args(parser)
     return parser.parse_args(argv)
 
@@ -33,10 +37,8 @@ def port_names(device_class, style: str, suffix: str) -> dict[str, str]:
 
 def main(argv=None) -> int:
     args = parse_args(argv)
-    from .qt_bridge import MidiSimulator
 
     device_class = DEVICES[args.model]
-    app = sim_app.create_app("midi_simulator")
     seq = None
     port_ids: dict[str, int] = {}
 
@@ -48,8 +50,24 @@ def main(argv=None) -> int:
                 sim.log(f"MIDI send failed: {ex}")
 
     device = device_class(send=send, poly_pressure=not args.channel_pressure)
-    sim = MidiSimulator(device)
-    sim.monitorVisible = args.monitor
+    if args.no_gui:
+        from sim_common.loop import PlainLoop
+        loop = PlainLoop()
+        sim = sim_app.HeadlessSim(device, loop, monitor=args.monitor)
+    else:
+        from sim_common.loop import QtLoop
+
+        from .qt_bridge import MidiSimulator
+        app = sim_app.create_app("midi_simulator")
+        loop = QtLoop(app)
+        sim = MidiSimulator(device)
+        sim.monitorVisible = args.monitor
+    session = Session(Controller(device, loop, log=sim.log, quit=lambda gone: loop.quit()), args)
+    try:
+        session.check()
+    except ScriptError as ex:
+        print(f"midi_simulator: {ex}", file=sys.stderr)
+        return 2
     if not args.no_alsa:
         ports = port_names(device_class, args.port_style, args.suffix)
         if args.port_name:
@@ -61,7 +79,10 @@ def main(argv=None) -> int:
         if seq:
             seq.close()
 
-    return sim_app.run(app, sim, os.path.join(os.path.dirname(__file__), "qml", "Main.qml"), args, cleanup=cleanup)
+    if args.no_gui:
+        return sim_app.run_headless(loop, sim, args, session=session, cleanup=cleanup)
+    return sim_app.run(app, sim, os.path.join(os.path.dirname(__file__), "qml", "Main.qml"), args, cleanup=cleanup,
+                       session=session)
 
 
 if __name__ == "__main__":

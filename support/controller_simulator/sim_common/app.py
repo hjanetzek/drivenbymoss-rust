@@ -3,11 +3,15 @@
 
 """The application scaffolding of the simulators: the common command line options, the ALSA
 client with ``--connect``, the QML engine (with the ``SimCommon`` module) and the run loop with
-``--quit-after``/``--screenshot`` for offscreen runs."""
+``--quit-after``/``--screenshot`` for offscreen runs; ``run_headless`` and ``HeadlessSim`` for
+``--no-gui`` (no Qt is imported). The scripted actions, ``--dump`` and ``--control`` run in a
+sim_common.control.Session on either loop."""
 
 import argparse
 import signal
 import sys
+import time
+from collections import deque
 from typing import Callable
 
 from . import QML_IMPORT_PATH
@@ -34,6 +38,67 @@ def add_common_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--help-file", default=None, metavar="PATH",
                         help="help entries (and mirror lines) to show at the start (JSON lines as the host sends them; for tests "
                              "and screenshots)")
+    parser.add_argument("--dump", default=None, metavar="PATH",
+                        help="write the device's state as JSON to PATH at the end, and on SIGUSR1 while running (README \"State dump\")")
+    parser.add_argument("--control", default=None, metavar="PATH",
+                        help="listen for commands (JSON lines) on this Unix socket (README \"Control socket\")")
+    parser.add_argument("--no-gui", action="store_true",
+                        help="no window and no Qt: the MIDI, the actions, --dump and --control only (needs only python3)")
+
+
+class HeadlessSim:
+    """What the ALSA client and the actions need of the Qt bridge, without Qt (``--no-gui``): MIDI
+    from the reader thread goes to the device on the loop, the log goes to stdout with
+    ``--monitor``."""
+
+    def __init__(self, device, loop, monitor: bool = False):
+        self.device = device
+        self.loop = loop
+        self.print_log = monitor
+        self.lines: deque[str] = deque(maxlen=400)
+        self._start = time.monotonic()
+        if monitor:
+            from .midi import describe, hexstr
+
+            def on_monitor(direction, port, data, note):
+                self.log(f"{'<-' if direction == 'in' else '->'} {port:4s} {hexstr(data[:24]):40s} {note or describe(data)}")
+            device.monitor = on_monitor
+
+    def post_midi(self, data: bytes, port: str) -> None:
+        data = bytes(data)
+        self.loop.post(lambda: self.device.receive(data, port))
+
+    def post_status(self, text: str) -> None:
+        self.loop.post(lambda: self.log(text))
+
+    def log(self, line: str) -> None:
+        line = f"{time.monotonic() - self._start:8.3f}  {line}"
+        self.lines.append(line)
+        if self.print_log:
+            print(line, flush=True)
+
+    def mirror_output(self, data: bytes) -> bool:
+        return False
+
+
+def run_headless(loop, sim, args, session=None, cleanup: Callable[[], None] | None = None) -> int:
+    """``--no-gui``: run the plain loop until quit (``--quit-after``, SIGINT, SIGTERM, the control
+    socket's quit); ``--screenshot`` is ignored."""
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        signal.signal(sig, lambda *_: loop.quit())
+    if args.screenshot:
+        print("--screenshot: no window with --no-gui", file=sys.stderr)
+    if args.quit_after > 0:
+        loop.call_later(args.quit_after, loop.quit)
+    try:
+        if session is not None:
+            session.start()
+        return loop.run()
+    finally:
+        if session is not None:
+            session.finish()
+        if cleanup:
+            cleanup()
 
 
 def create_app(name: str):
@@ -74,9 +139,11 @@ def open_ports(sim, client: str, ports: dict[str, object], send_port: str, recei
 
 
 def run(app, sim, qml_file: str, args, image_providers: dict | None = None,
-        cleanup: Callable[[], None] | None = None, on_window: Callable[[object], None] | None = None) -> int:
+        cleanup: Callable[[], None] | None = None, on_window: Callable[[object], None] | None = None,
+        session=None) -> int:
     """Load the QML (``sim`` as context property), apply ``--size``, run until quit; ``cleanup``
-    runs at the end."""
+    runs at the end. ``session`` (sim_common.control.Session) starts with the window (its
+    screenshot command grabs it) and finishes before ``cleanup``."""
     from PySide6.QtCore import QTimer, QUrl
     from PySide6.QtQml import QQmlApplicationEngine
     # Imported so that the root object comes as a QQuickWindow (with grabWindow), not as a QWindow
@@ -114,6 +181,8 @@ def run(app, sim, qml_file: str, args, image_providers: dict | None = None,
         window.setHeight(h)
     if on_window:
         on_window(window)
+    if session is not None:
+        session.controller.screenshot = lambda path: window.grabWindow().save(path)
 
     # Let Python handle signals while Qt runs
     keepalive = QTimer()
@@ -129,9 +198,13 @@ def run(app, sim, qml_file: str, args, image_providers: dict | None = None,
         QTimer.singleShot(int(args.quit_after * 1000), finish)
 
     try:
+        if session is not None:
+            session.start()
         return app.exec()
     finally:
         if getattr(sim, "help_model", None) is not None:
             sim.stop_help_server()
+        if session is not None:
+            session.finish()
         if cleanup:
             cleanup()

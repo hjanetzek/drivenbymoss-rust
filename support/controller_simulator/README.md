@@ -61,7 +61,10 @@ cd support/controller_simulator && python3 -m midi_simulator --help
 | `--no-alsa` | no ports |
 | `--quit-after S`, `--screenshot PNG`, `--size WxH` | for automated runs (`QT_QPA_PLATFORM=offscreen`) |
 | `--help-socket PATH`, `--show-help`, `--hide-global`, `--help-file JSONL` | the help boxes (below) |
-| `--tap LABEL`, `--latch LABEL`, `--action-delay S` | for automated runs: tap / hold a button after S seconds (default 1.5) |
+| `--tap TARGET[@DURATION]`, `--latch TARGET`, `--strip N:VALUE[@DURATION]`, `--action-delay S`, `--action-gap S` | for automated runs: tap a button or pad (held DURATION), press one and keep it pressed, move a strip; see [Automated runs](#automated-runs-the-state-dump-and-the-control-socket) |
+| `--dump PATH` | write the device's state as JSON at the end and on SIGUSR1 ([State dump](#the-state-dump)) |
+| `--control PATH` | listen for commands on a Unix socket ([Control socket](#the-control-socket)) |
+| `--no-gui` | no window and no Qt (PySide6 is not imported): MIDI, actions, `--dump`, `--control` only |
 
 | Option (APC40 mkII, Launchpad Pro Mk3, Launch Control XL) | Meaning |
 | --- | --- |
@@ -71,6 +74,7 @@ cd support/controller_simulator && python3 -m midi_simulator --help
 | `--port-name`, `--client-name` | override the name of the port the core uses, of the client |
 | `--channel-pressure` | send channel instead of poly aftertouch |
 | `--connect PORT`, `--monitor`, `--no-alsa`, `--quit-after`, `--screenshot`, `--size` | as above |
+| `--tap`, `--latch`, `--action-delay`, `--action-gap`, `--dump`, `--control`, `--no-gui` | as above (no strips; the dump has the pads, the buttons with their MIDI message, the encoders' and faders' values) |
 
 ### With the Rust core in the reference host
 
@@ -96,6 +100,165 @@ For the Maschines it reads from the simulator's `... In (sim)` port and writes t
 suffix it falls back to the plain names; `--suffix` picks a suffix. The Mk2's core sends the query
 at its start, the simulator answers with the hello, and the core logs "dbm-nihost sends the Shift
 button, STEP LEFT is Stop".
+
+### Automated runs, the state dump and the control socket
+
+For tests and agents: actions on the command line, a JSON dump of what the device shows (the
+model's state, not pixels), and a socket to drive a running simulator step by step. All three
+use one implementation (`sim_common/control.py`); they work on all Maschine models and the
+APC40 / Launchpad / Launch Control XL simulators (`midi_simulator`, no strips), with and without the
+GUI.
+
+```sh
+cd support/controller_simulator
+QT_QPA_PLATFORM=offscreen python3 -m maschine_simulator --model jam --suffix " (test)" \
+    --latch Select --tap Song --tap pad:8,1@600ms --dump /tmp/jam.json --screenshot /tmp/jam.png --quit-after 8
+python3 -m maschine_simulator --model jam --no-gui --control /tmp/jam.sock --dump /tmp/jam.json &
+tools/maschine_sim_ctl.py --control /tmp/jam.sock tap pad:3,2 hold=600 wait_idle 200 dump
+kill -USR1 %1          # writes /tmp/jam.json again
+```
+
+**Targets.** A button by its name: the help label if it has one, else its label (`Song`, `Select`,
+`Scene 1`, `Group A`, `Page ◂`, `Encoder push`, `Display button 1` on the Mk2); a name which occurs
+twice gets the template id in brackets (Mk3: `◀ (Left)`, `◀ (EncoderLeft)`). The plain label also
+works (the first button with it, e.g. `1` = Scene 1 on the JAM), as does the template id. The
+`targets` command (and the error of an unknown target) lists them.
+
+**Pads: `pad:R,C`**, 1-based, **row 1 is the top row as drawn, column 1 the left column**. JAM:
+the 8×8 grid (`pad:1,1` top left = note 92, `pad:8,1` bottom left = note 36). Mk2, Mk3, Mikro
+Mk3: the 4×4 pads (`pad:4,1` is the template's Pad1 at the bottom left, `pad:1,4` Pad16 at the
+top right). APC40: 5×8, Launchpad Pro: 8×8. A pad is pressed with velocity 100.
+
+**Strips: `N`**, 1-based: the JAM's 8 strips; the Mk3 / Mikro Mk3 touch strip is `1`. A strip
+action touches the strip, sends the value (0..127) and releases the touch (the Mk3's touch is sent
+only with `--send-disabled`, as NI's driver does).
+
+**Actions** (`--tap TARGET[@DURATION]`, `--latch TARGET`, `--strip N:VALUE[@DURATION]`):
+`DURATION` is `600ms` or `1.5s`; a tap without one is a press and release in the same moment (as
+before). The actions run in the order given, the first after `--action-delay` (default 1.5 s),
+each next one `--action-gap` (default 0.2 s) after the previous one has ended (after its hold). A
+latched button stays pressed. An unknown target ends the simulator at the start (exit status 2)
+with the list of valid targets.
+
+#### The state dump
+
+`--dump PATH` writes the state at the end (after the actions, before the gone message; with or
+without `--screenshot`), and whenever the process gets SIGUSR1 (overwriting PATH, atomically). The
+`dump` command of the control socket returns the same object with an `id`. JSON, a line per pad
+row / button / strip; format version 1 (new keys may be added, existing ones keep their meaning):
+
+| Key | Content |
+| --- | --- |
+| `format`, `version` | `"dbm-sim-state"`, `1` |
+| `model` | `mk2`, `jam`, `mk3`, `mikromk3` (`apc40mk2`, `lppromk3`, `lcxl`) |
+| `time` | local ISO 8601 time with milliseconds and UTC offset |
+| `id` | (socket dumps only) the dump's number, for `dump_since` |
+| `attached` | (Maschine) the device is attached: it sent the hello and answers the query |
+| `pads` | rows (top first) of columns (left first): `{"value": NI palette index as received, "rgb": "#rrggbb" as drawn, "pressed": bool}` |
+| `buttons` | by name (see Targets): `{"value": the LED's value (palette index if "palette", else brightness 0..127), "palette": bool, "led": bool (has an LED), "rgb": "#rrggbb", "pressed": bool}`; Shift: value 127 while pressed (the simulator lights it, like dbm-nihost) |
+| `encoders` | by name (`Knob 1`..`Knob 8`, `Encoder` on the Mk2; `Encoder` on the JAM; `Knob1`.., `Encoder` on the Mk3; `Navigation` on the Mikro): `{"touch": sends touch, "touched": bool, "push": the name of its push button or null}` |
+| `strips` | (JAM) 8 × `{"type": "single"\|"dot"\|"pan"\|"dual", "colour": palette index, "colour_rgb", "value", "dual_value", "touched", "leds": 11 × "#rrggbb" bottom first}` |
+| `meters` | (JAM) left, right: `{"value": 0..127, "leds": lit LEDs 0..8}` |
+| `touchstrip` | (Mk3, Mikro) `{"value", "touched", "leds": lit LEDs 0..11}` |
+| `displays` | (Mk2, Mk3) left, right: `{"labels": the button labels (Mk2, 28 characters), "lines": [2 × 28 characters]}` |
+
+`midi_simulator` dumps: `pads` and `buttons` with `{"value", "led": "rgb"\|"single"\|"ab"\|"none",
+"rgb", "pressed", "midi": "note 1:81"}` (and `animation` while one runs), `encoders` and `faders`
+with their values; unnamed controls are `#<key>`.
+
+Example (JAM offscreen, the core in the reference host with its simulated DAW (no clips: dark pads), after `--latch Select --tap Song --tap pad:8,1@600ms`):
+
+```json
+{
+ "format": "dbm-sim-state",
+ "version": 1,
+ "model": "jam",
+ "time": "2026-12-16T03:07:37.546+01:00",
+ "attached": true,
+ "pads": [
+  [{"value": 0, "rgb": "#000000", "pressed": false}, ...],
+  ...
+ ],
+ "buttons": {
+  "Song": {"value": 0, "palette": false, "led": true, "rgb": "#000000", "pressed": false},
+  "Scene 1": {"value": 77, "palette": true, "led": true, "rgb": "#404040", "pressed": false},
+  "Group A": {"value": 45, "palette": true, "led": true, "rgb": "#000080", "pressed": false},
+  ...
+  "Select": {"value": 127, "palette": false, "led": true, "rgb": "#ebebe1", "pressed": true}
+ },
+ "encoders": {
+  "Encoder": {"touch": true, "touched": false, "push": "Encoder push"}
+ },
+ "strips": [
+  {"type": "single", "colour": 45, "colour_rgb": "#000080", "value": 101, "dual_value": 0, "touched": false, "leds": ["#000080", ..., "#000000"]},
+  ...
+ ],
+ "meters": [
+  {"value": 0, "leds": 0},
+  {"value": 0, "leds": 0}
+ ]
+}
+```
+
+#### The control socket
+
+`--control PATH` listens on a Unix socket (the simulator keeps running; one or several
+connections, each handled one request after another). A request is one JSON object per line, the
+response one JSON line: `{"cmd": ..., "ok": true, ...data}` or `{"cmd": ..., "ok": false,
+"error": "..."}`; an `"id"` in the request is echoed. A command answers when it is done (a tap
+after its release).
+
+| Request | Response data |
+| --- | --- |
+| `{"cmd": "press", "target": "pad:3,2"}`, `{"cmd": "release", "target": "Select"}` | |
+| `{"cmd": "tap", "target": "Song", "hold": 600}` (hold in ms, default 0) | |
+| `{"cmd": "strip", "n": 1, "value": 100, "hold": 0}`: touch, value, (hold,) release | |
+| `{"cmd": "strip_touch", "n": 1, "touched": true}`, `{"cmd": "strip_move", "n": 1, "value": 64}` (touches first, no release) | |
+| `{"cmd": "encoder", "name": "Knob 1", "delta": -2}` (relative steps) | |
+| `{"cmd": "encoder_touch", "name": "Encoder", "touched": true}` (an error where the encoder has no touch, e.g. the Mk2's) | |
+| `{"cmd": "encoder_push", "name": "Encoder", "hold": 0}` (taps its push button) | |
+| `{"cmd": "screenshot", "path": "/tmp/jam.png"}` (an error with `--no-gui`) | `"path"` |
+| `{"cmd": "dump"}` | `"state"`: the dump with its `id` |
+| `{"cmd": "dump_since"}`, `{"cmd": "dump_since", "since": 3}` | `"id"` (this dump), `"since"` (the base: the last socket dump, or the given one; null: none, all entities), `"time"`, `"changes"`: the entities which changed, by `pad:R,C`, `button:NAME`, `encoder:NAME`, `strip:N`, `meter:N`, `display:N`, `touchstrip`, `attached`, with their new value. The last 32 dumps are kept |
+| `{"cmd": "wait_idle", "ms": 200, "timeout": 10000, "mode": "state"}`: answers once the state (as the dump shows it) didn't change for `ms`, so the LEDs have settled; it waits at least `ms`. `"mode": "midi"`: once no MIDI at all came from the host for `ms` (never on the JAM: the core repeats the level meters). An error after `timeout` (default 10000) | `"mode"`, `"idle_ms"` (since the last change; null in mode "midi" before any MIDI), `"waited_ms"` |
+| `{"cmd": "targets"}` | `"targets"`: `pads` (the form), `buttons`, `encoders`, `strips` (the count) |
+| `{"cmd": "help"}` | `"commands"` |
+| `{"cmd": "quit", "gone": true}` (`false`: quit without the device's gone message) | `"gone"` |
+
+```
+> {"cmd": "tap", "target": "pad:3,2", "hold": 600, "id": 1}
+< {"cmd": "tap", "id": 1, "ok": true}
+> {"cmd": "tap", "target": "Bogus"}
+< {"cmd": "tap", "ok": false, "error": "no button 'Bogus'; valid: pad:R,C with R 1..8, C 1..8 (row 1 at the top); buttons: 'Song', 'Scene 1', ..."}
+> {"cmd": "wait_idle", "ms": 200}
+< {"cmd": "wait_idle", "ok": true, "mode": "state", "idle_ms": 301, "waited_ms": 301}
+> {"cmd": "dump_since"}
+< {"cmd": "dump_since", "ok": true, "id": 2, "since": 1, "time": "...", "changes": {"pad:3,2": {"value": 30, "rgb": "#00ff00", "pressed": false}, "button:Song": {...}}}
+```
+
+**The client** `tools/maschine_sim_ctl.py` runs commands in order over one connection and prints
+each response as a JSON line (exit status 1 at the first failed command, which ends the run unless
+`--keep-going`; 2 if the socket can't be reached). A command word starts a command; its arguments
+follow by position or as `key=value`; a word starting with `{` is a raw request:
+
+```sh
+tools/maschine_sim_ctl.py --control /tmp/jam.sock tap pad:3,2 hold=600 wait_idle 200 dump_since
+tools/maschine_sim_ctl.py --control /tmp/mk2.sock encoder "Knob 1" -2 encoder_push Encoder dump
+tools/maschine_sim_ctl.py --control /tmp/jam.sock strip 1 100 strip_touch 2 on quit gone=false
+```
+
+Positional arguments: `press|release TARGET`, `tap TARGET [HOLD]`, `strip N VALUE [HOLD]`,
+`strip_touch N on|off`, `strip_move N VALUE`, `encoder NAME DELTA`, `encoder_touch NAME on|off`,
+`encoder_push NAME [HOLD]`, `screenshot PATH`, `dump`, `dump_since [ID]`, `wait_idle MS [TIMEOUT] [MODE]`,
+`targets`, `help`, `quit [true|false]`. As a Python module (standard library only):
+
+```python
+from maschine_sim_ctl import SimControl
+with SimControl("/tmp/jam.sock") as sim:
+    sim.request("tap", target="pad:3,2", hold=600)
+    sim.request("wait_idle", ms=200)
+    pads = sim.request("dump")["state"]["pads"]
+```
 
 ### The help boxes
 
@@ -182,6 +345,32 @@ or through dbm-nihost's ports, which PipeWire's MIDI bridge shows as `Maschine J
 `Maschine MK2 IN 1`. On the port path they wait for the hello and stop at gone. The simulator
 speaks the same handshake, so it can stand in for dbm-nihost there. It needs the original names
 (`--suffix ""`, with dbm-nihost stopped), because the device IDs come from the client name.
+
+### In a VM (zynthian on Arch)
+
+Only the `support/controller_simulator` tree is needed. `--no-gui` needs only `python3` (the
+ALSA sequencer through ctypes, `libasound` is there with PipeWire); the GUI needs `pyside6`
+(`pacman -S --needed pyside6`). zynthian's DBM driver looks for the original port names
+(`Maschine Jam - 1 Input` / `Output`, `Maschine MK2 In` / `Out`): run the simulator without a
+suffix, with no dbm-nihost and no real Maschine attached in the VM (the default suffix is empty
+unless a client with that name exists, then it takes ` (sim)` and zynthian won't find it; pass
+`--suffix ""` to make sure). Start it before (or while) the kiosk runs; zynthian's driver waits
+for the hello, and the simulator's quit sends gone.
+
+```sh
+# from the repository, to the VM (ssh/scp only; port and host are examples)
+support/controller_simulator/tools/run_in_vm.sh -p 2222 root@localhost -- \
+    --model jam --suffix "" --no-gui --control /tmp/jam.sock --dump /tmp/jam.json
+# then, in the VM (or over ssh)
+python3 ~/controller_simulator/tools/maschine_sim_ctl.py --control /tmp/jam.sock wait_idle 500 dump
+```
+
+`tools/run_in_vm.sh [-p PORT] [-d REMOTE_DIR] [-i IDENTITY] USER@HOST [-- SIMULATOR ARGS]` copies the
+tree with `scp -r` to `REMOTE_DIR` (default `controller_simulator` in the remote home) and, with
+arguments after `--`, starts `run.sh` there in the foreground over ssh (Ctrl-C stops it and sends
+gone). By hand: `scp -r support/controller_simulator HOST:` and in the VM
+`cd controller_simulator && python3 -m maschine_simulator --model jam --no-gui ...`. The
+ALSA sequencer must be there (`/dev/snd/seq`; `modprobe snd-seq` if not).
 
 ## The Maschine protocol
 
