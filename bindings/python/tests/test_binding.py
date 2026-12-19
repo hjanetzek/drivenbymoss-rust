@@ -102,6 +102,7 @@ class BindingTest(unittest.TestCase):
 
     def test_core_capabilities(self):
         self.assertIn("hostCellOnDrawn", protocol.CORE_CAPABILITIES)
+        self.assertIn("hostPageScreenRows", protocol.CORE_CAPABILITIES)
 
     def test_version_and_controllers(self):
         self.assertRegex(drivenbymoss.version(), r"^\d+\.\d+")

@@ -21,6 +21,7 @@
 
 /* The core's capabilities (bin::CORE_CAPABILITIES): defined when the core has them */
 #define DBM_CORE_CAPABILITY_HOST_CELL_ON_DRAWN 1
+#define DBM_CORE_CAPABILITY_HOST_PAGE_SCREEN_ROWS 1
 
 /* The value types of a record */
 #define DBM_TYPE_NONE 0

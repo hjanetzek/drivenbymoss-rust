@@ -461,6 +461,9 @@ The host page mirrors it with the existing messages:
   columns the one with the highest start wins (`with_columns_mapping(min)` is `min..=8`), so
   4 columns get the new mapping, 6 the source's own, 8 the Mini mapping. `HostPageShow` stays
   the same.
+- **Older cores** place a 4-column page as a 6-column page (pad columns 2-7, strips 2-5). A host
+  which must work with both tests for the core capability `hostPageScreenRows`
+  (`protocol.CORE_CAPABILITIES`, as `hostCellOnDrawn` in §5.3).
 - The reference host (`bindings/python/dbm_host/host_page.py`) has it opt-in
   (`HostPages(daw, screen_paging=8)` or `4`: the sections which are not Mini sections as screen
   pages, the Chain one row a set).

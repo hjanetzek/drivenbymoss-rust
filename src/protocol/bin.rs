@@ -25,7 +25,10 @@ pub const VERSION_MINOR: u16 = 0;
 /// stop doing something itself that a newer core does): only ever appended.
 /// - `hostCellOnDrawn`: the core draws a host page switch cell by its `HostCellOn` (an off one
 ///   dimmed), so the host reports the cell's colour undimmed (doc/HOST_PAGE_PLAN.md §5.3).
-pub const CORE_CAPABILITIES: &[&str] = &["hostCellOnDrawn"];
+/// - `hostPageScreenRows`: host pages of 4 columns (zynthian's Grid: a screen a row) are placed
+///   in their own way: the JAM's pad columns 1-4, the strips / encoders 1-8 the cells of the active
+///   control set (the paging window); an older core places them as 6-column pages.
+pub const CORE_CAPABILITIES: &[&str] = &["hostCellOnDrawn", "hostPageScreenRows"];
 pub const HEADER_SIZE: usize = 8;
 pub const RECORD_SIZE: usize = 24;
 

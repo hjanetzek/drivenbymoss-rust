@@ -37,7 +37,7 @@ public final class Protocol
     public static final int  HEADER_SIZE   = 8;
     public static final int  RECORD_SIZE   = 24;
     /** The core's behaviours a host can test for (bin::CORE_CAPABILITIES). */
-    public static final java.util.Set<String> CORE_CAPABILITIES = java.util.Set.of("hostCellOnDrawn");
+    public static final java.util.Set<String> CORE_CAPABILITIES = java.util.Set.of("hostCellOnDrawn", "hostPageScreenRows");
 
     // The value types of a record
     public static final int T_NONE = 0;
