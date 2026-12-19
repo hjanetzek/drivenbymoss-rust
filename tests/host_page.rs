@@ -1420,3 +1420,32 @@ fn screen_pages_on_the_host_page_strips() {
     assert_eq!((strips[0].color, strips[7].color), (0, 0));
     assert!(shows(&rig).is_empty());
 }
+
+/// While the browser is open (BROWSE), the main encoder selects in it: neither the host page
+/// strips nor the full surface step the rows.
+#[test]
+fn the_browser_takes_the_main_encoder() {
+    // The host page strips: a plain turn steps the rows, not while browsing
+    let mut rig = Rig::strips();
+    rig.encoder(1);
+    assert!(rig.host_commands().iter().any(|c| c.contains("HostPage")));
+    rig.app.update_model("browser/exists 1\n");
+    rig.advance(30);
+    rig.commands();
+    rig.encoder(1);
+    assert!(!rig.host_commands().iter().any(|c| c.contains("HostPage")), "the strips took the encoder while browsing");
+    rig.app.update_model("browser/exists 0\n");
+    rig.advance(30);
+    rig.commands();
+    rig.encoder(1);
+    assert!(rig.host_commands().iter().any(|c| c.contains("HostPage")));
+
+    // The full surface on the host's pages: the same
+    rig.select_control();
+    rig.commands();
+    rig.app.update_model("browser/exists 1\n");
+    rig.advance(30);
+    rig.commands();
+    rig.encoder(1);
+    assert!(!rig.host_commands().iter().any(|c| c.contains("HostPage")), "the full surface took the encoder while browsing");
+}

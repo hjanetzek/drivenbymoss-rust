@@ -678,6 +678,11 @@ impl<C: ContinuousCommand> ContinuousCommand for SurfaceOrEncoder<C> {
         }
         let fine = ctx.surface.is_shift_pressed();
         let client = surface(ctx).client.clone();
+        // While browsing the encoder belongs to the browser (BROWSE takes it over)
+        if is_browsing(ctx) {
+            self.inner.execute(ctx, value);
+            return;
+        }
         // The host source (the Grid layout): a plain turn steps the rows as on the strips
         if !fine && shows_host(ctx) {
             let delta = ctx.model.value_changer().decode(value);
@@ -692,9 +697,18 @@ impl<C: ContinuousCommand> ContinuousCommand for SurfaceOrEncoder<C> {
 }
 
 /// True if a turn of the main encoder steps the rows of the host page strips: no Shift, no
-/// Select and no temporary encoder mode (Tempo, Swing, Perform, ..., the browser) which take it.
+/// Select, no temporary encoder mode (Tempo, Swing, Perform, ...) and no open browser, which
+/// take it.
 pub fn strips_take_the_encoder(ctx: &Ctx) -> bool {
-    !ctx.surface.is_shift_pressed() && !ctx.surface.is_select_pressed() && jam::encoder_manager(ctx).borrow().temporary_encoder_mode().is_none()
+    !ctx.surface.is_shift_pressed()
+        && !ctx.surface.is_select_pressed()
+        && jam::encoder_manager(ctx).borrow().temporary_encoder_mode().is_none()
+        && !is_browsing(ctx)
+}
+
+/// True while the browser is open (BROWSE): the main encoder selects in it.
+fn is_browsing(ctx: &Ctx) -> bool {
+    ctx.model.browser().is_some_and(|b| b.is_active())
 }
 
 /// Keep the surface client reachable for the tests.
