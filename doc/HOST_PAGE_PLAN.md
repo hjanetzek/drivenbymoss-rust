@@ -433,6 +433,44 @@ zynthian's **Mini** presets (a Lua source's pages of 4 × 2 pots and 4 context b
 | JAM strips (`6/1/6/1/grid`) | strips 2-7 | strips 1-8 |
 | Mk2 Parameters (`6/1/6/1/grid`) | encoders 2-7; displays 1 / 8 page and row | encoders 1-8, all 8 display columns the cells; the page and the row as a notification on a change |
 
+### 3.9 Screen pages: 4 × 4, the paging window as the set (2026-12-19)
+
+zynthian's **new Grid** (zynthian-ui `grid4x4`, one admin choice "Grid", reported as `grid44` /
+`grid44-mini`) shapes a page by its processor: zynthian's **controller screens unpacked**, one
+screen a row of a 4 × 4 page (screen i on row i % 4 of page i // 4, controller k in column k, a
+short screen leaves gaps, an envelope screen one cell); an Anton source's mk2 presets 6 × 6 and
+its Mini presets as in §3.8 (the surfaces keep one Mini page a row of 8, not the screen's 4 × 2).
+The host page mirrors it with the existing messages:
+
+- **Geometry:** `HostPageColumns` 4, `HostPageRows` the page's screens (4 or fewer), cell =
+  row · 4 + column; a gap an empty place (kind 0, disabled, with its row's set).
+- **The control set is the paging window** (zynthian's `zynthian_ctrl_paging`: the
+  controllers a surface pages at once, 4 or 8, `window_screens`): with **paging 8** a set is
+  the window's **two rows** (two screens), with **paging 4** one row. `HostCellSet` = the
+  window of the cell's row, `HostSetCount` / `HostSetName` / `HostSetSelected` the page's
+  windows; `HostPageRow` stays the active row. zynthian's chain controllers are not paged: one
+  row a set. A DrivenByMoss driver of the JAM / Mk2 announces paging 8 while it runs.
+- **The surfaces turn the active set** (`EncoderFunction::SetSlot(k)`: the set's k-th cell in
+  reading order, `PageModel::set_slot`): with two rows strips / encoders 1-4 its upper row and
+  5-8 its lower row, with one row 1-4 (5-8 dark / nothing). The main encoder steps the sets with
+  the page at the ends (`step_set_or_page`, unchanged), so it moves by the window; UP / DOWN
+  (the JAM) still step the rows. The cells outside the active set a level lower (as with any
+  sets), so the JAM lights the rows the screen lights.
+- **The mapping by the page's columns:** `SurfaceClient::with_columns_range_mapping` gives a
+  source a mapping for a range of columns (`1..=4`); of the ranges which hold the page's
+  columns the one with the highest start wins (`with_columns_mapping(min)` is `min..=8`), so
+  4 columns get the new mapping, 6 the source's own, 8 the Mini mapping. `HostPageShow` stays
+  the same.
+- The reference host (`bindings/python/dbm_host/host_page.py`) has it opt-in
+  (`HostPages(daw, screen_paging=8)` or `4`: the sections which are not Mini sections as screen
+  pages, the Chain one row a set).
+
+| Surface | 4 columns (screen pages) |
+| --- | --- |
+| JAM full surface (`6/6/6/1/grid`) | rows 2-5 × pad columns 1-4 (pad columns 5-8 and rows 6-7 dark), the active set's rows lit, the others a level lower; strips 1-4 the set's upper row, 5-8 its lower row; row 1 the page list, row 8 the sections |
+| JAM strips (`6/1/6/1/grid`) | strips 1-4 the set's upper row, 5-8 its lower row (a set of one row: 1-4) |
+| Mk2 Parameters (`6/1/6/1/grid`) | encoders 1-4 / 5-8 as the strips; all 8 display columns the cells (blank where the set has none); the page and the set (`R` its position among the windows) as a notification on a change |
+
 ## 4. The zynthian side
 
 Done by the zynthian-ui session (§D.5); the exact contract is the hand-over in §12. In short:
@@ -465,6 +503,7 @@ and 8 keep the selected slot and the extra. Until 2026-12-14 one mapping for bot
 | grid row 1, pads 7-8 | the previous / next page |
 | grid rows 2-7 | the host: the 6 × 6 cells of the page in pad columns 2-7 (cell = row · 6 + column; pad columns 1 and 8 off). The Electra: left-aligned, 6 columns (columns 7-8 empty). A fader or list cell press selects it and its row (the source decides), a pad cell switches |
 | grid row 8 | the sections (zynthian: Chain, the processors) in their colours, the active one full; a press selects the section. Nothing for the Electra |
+| a 4-column host page (screen pages, §3.9) | rows 2-5: the 4 × 4 cells in pad columns 1-4 (cell = row · 4 + column), the active set's rows (the paging window: two rows with paging 8, else one) lit, the others a level lower; strips 1-4 the set's upper row, 5-8 its lower row; the encoder steps the sets. `jam/surface_link.rs` `host_screens_mapping` |
 | an 8-column host page (Mini, §3.8) | rows 2-7: up to 6 Mini rows in pad columns 1-8 (cell = row · 8 + column); row 8: pads 1-4 the active row's 4 context buttons (cell = 8 · rows + active row · 4 + k, both edges, lit by their colour and selection as pad cells), pads 5-8 dark; row 1 the page list as before. `jam/surface_link.rs` `host_mini_mapping`, chosen by the page's columns |
 | cell colours | the slot's colour; the selected cell pale and blinking; with control sets the cells outside the active set one level lower |
 | strips | the host: strips 2-7 the active row's 6 cells, strips 1 and 8 nothing (dark); an 8-column page: strips 1-8. The Electra: strips 1-6 the active row's cells, strip 7 the selected slot (fine), strip 8 the extra |
@@ -494,6 +533,7 @@ JAM's client, in `src/controller/maschine/jam/surface_link.rs`).
 | Shift + CONTROL | with the host's pages: the host page strips on the first remote control page (`HostPageSection 0`, zynthian's "Chain Controllers"; notification "Remote Controls"); without them the device window, as before |
 | strips 2-7 | the 6 cells of the host's active row in the **Grid layout** (§3.7, `HostPageShow 6/1/6/1/grid`), values and colours on the LEDs; a swipe is `HostPageCellTurn` by the travel (`travel`, Shift `fine`), the touch `HostPageCellTouch`. Turning never selects: the selection stays the host's |
 | strips 1 and 8 | nothing, their LEDs dark (`jam/surface_link.rs` `strips_mapping`: one `EncoderFunction` each, easy to give a function later) |
+| strips 1-8 on a 4-column page | the active set's cells in reading order (§3.9, `strips_screens_mapping`): 1-4 its upper row, 5-8 its lower row (paging 8), or 1-4 its one row; the encoder and `<` `>` step the sets (the window) |
 | strips 1-8 on an 8-column page | the 8 cells of the active Mini row (§3.8, `strips_mini_mapping`); the show (1 row) makes each Mini page a host page, so the encoder and `<` `>` walk the Mini pages. No context buttons |
 | Select + strip n | `HostPageCellAssign {cell, slot: n}` for the strip's cell (n = 1..6 for strips 2-7; the host maps 4-7 onto the next remote page) |
 | main encoder | the previous / next row (`HostPageSet`, one set per row); at the first / last row of a page the previous page's last row (`HostPagePage {end: last}`) / the next page (`end: first`), `SurfaceClient::step_set_or_page`. Shift, Select or a temporary encoder mode (Tempo, Swing, Perform, Notes, Lock, Tune held, the browser): the encoder modes as before; the push: as before |
@@ -531,6 +571,7 @@ the device parameters: `mk/mode/parameters_mode.rs` with `mk/mode/host_grid.rs` 
 | --- | --- |
 | encoders 2-7 | the 6 cells of the host's active row: `HostPageCellTurn` by the detents (`detent`; Shift `fine`), the touch `HostPageCellTouch` on / off. A covered place (kind 0) or a disabled cell: nothing |
 | encoders 1 and 8 | nothing (`host_grid::mapping`: one `EncoderFunction` each) |
+| encoders 1-8 on a 4-column page | the active set's cells in reading order (§3.9, `host_grid::screens_mapping`): 1-4 its upper row, 5-8 its lower row (paging 8), or 1-4 its one row (5-8 nothing); all 8 display columns the cells, the page and the set as a notification |
 | encoders 1-8 on an 8-column page | the 8 cells of the active Mini row (§3.8, `host_grid::mini_mapping`; one Mini page a host page with the 1-row show). No context buttons (the buttons above the displays stay the modes) |
 | main encoder | the previous / next row, at the ends of a page the previous page's last row / the next page (`step_set_or_page`, with the set count of the current page); with SCENE / PATTERN / SOLO / MUTE / Accent held or the last touched parameter on: as before |
 | ◂ ▸ next to the displays (under BROWSE; `PageLeft` / `PageRight`) | the previous / next page of the host, on its first row (`HostPagePage {end: first}`). Only with DBM's own HID driver (dbm-nihost / the in-process `libdbm_nihost`: `support/linux/ni_host/src/mk2_host.cpp` sends them as CC 110 / 111, the PAGE LEFT / RIGHT CCs of the Mk3 template; NI's driver keeps them). Without the host's pages Java's `PageCommand` (the Parameters mode: the previous / next device) |

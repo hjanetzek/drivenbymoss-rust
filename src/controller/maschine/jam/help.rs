@@ -305,6 +305,8 @@ crate::help! {
     view SurfaceLink {
         grid => |ctx| if surface_link::shows_host_mini_page(ctx) {
             "Row 1: the pages (last 2: previous / next); rows 2-7, pads 1-8: the host's Mini pages (a row a page); row 8, pads 1-4: the active row's context buttons"
+        } else if surface_link::shows_host_screen_page(ctx) {
+            "Row 1: the pages (last 2: previous / next); rows 2-5, pads 1-4: the host's controller screens (a screen a row, the active set's rows lit); row 8: the sections"
         } else if surface_link::shows_host(ctx) {
             "Row 1: the pages (last 2: previous / next); rows 2-7, pads 2-7: the host's Grid layout (a row a control set); row 8: the sections"
         } else {
@@ -357,6 +359,8 @@ crate::help! {
     mode HostStrips {
         strips => |ctx| if surface_link::strips_show_mini_page(ctx) {
             "Strips 1-8: the 8 cells of the host's active Mini row (Select + touch: assign)"
+        } else if surface_link::strips_show_screen_page(ctx) {
+            "Strips 1-4: the upper row of the host's active set, 5-8 its lower row (Select + touch: assign)"
         } else {
             "Strips 2-7: the 6 cells of the host's active row (Select + touch: assign); 1 and 8: nothing"
         }, long HOST_STRIPS_LONG,
@@ -371,6 +375,8 @@ crate::help! {
     mode SurfaceLink {
         strips => |ctx| if surface_link::shows_host_mini_page(ctx) {
             "Strips 1-8: the 8 cells of the host's active Mini row"
+        } else if surface_link::shows_host_screen_page(ctx) {
+            "Strips 1-4: the upper row of the host's active set, 5-8 its lower row"
         } else if surface_link::shows_host(ctx) {
             "Strips 2-7: the 6 cells of the host's active row; 1 and 8: nothing"
         } else {
@@ -431,9 +437,9 @@ const SHIFT_VIEW_LONG: &str = "The top row of the Shift view: undo, redo, quanti
 const NOTE_REPEAT_LONG: &str = "The note repeat configuration (long press or Shift + Note Repeat; Note Repeat closes it).\nThe left pair of coloured columns: the repeat period; the right pair: the note length. The two green pads: the previous / next arpeggiator mode.";
 const BROWSER_LONG: &str = "Columns 1-6: the first 6 filter columns of the browser, column 8 (yellow): the results.\nRow 1: the selection up by 1, row 2: up by 8, row 3: down by 8, row 4: down by 1.\nRed: discard and close, green: confirm and close; the orange pads at the bottom preview the presets.";
 const ACCENT_LONG: &str = "While Lock is held: the 16 pads at the bottom right set the velocity of the fixed accent. A short press of Lock switches the fixed accent on/off.";
-const SURFACE_LONG: &str = "The page surface (Select + CONTROL): row 1 the page list, its last two pads the previous / next page; rows 2-7 the cells of the page (a knob cell selects its row for the strips, a pad cell is pressed); row 8 the sections of the source.\nThe host's pages in its Grid layout (as zynthian's Grid screen): 6 × 6 cells in pads 2-7, a row a control set, strips 2-7 its active row; the encoder steps the rows across the pages (Shift: the selected cell). Its 8-column pages (zynthian's Mini pages, a row a Mini page): up to 6 rows in pads 1-8, row 8 pads 1-4 the active row's 4 context buttons (instead of the sections), strips 1-8 the active row. The Electra's pages: left-aligned, strips 1-6 the row, 7 the selected cell, 8 the extra.\nPAGE LEFT/RIGHT: the page (Select + PAGE on the host: the section), up / down: the row, left / right: the control set or the value of the selected cell. Without a source the grid shows a red cross.";
+const SURFACE_LONG: &str = "The page surface (Select + CONTROL): row 1 the page list, its last two pads the previous / next page; rows 2-7 the cells of the page (a knob cell selects its row for the strips, a pad cell is pressed); row 8 the sections of the source.\nThe host's pages in its Grid layout (as zynthian's Grid screen): 6 × 6 cells in pads 2-7, a row a control set, strips 2-7 its active row; the encoder steps the rows across the pages (Shift: the selected cell). Its 8-column pages (zynthian's Mini pages, a row a Mini page): up to 6 rows in pads 1-8, row 8 pads 1-4 the active row's 4 context buttons (instead of the sections), strips 1-8 the active row. Its 4-column pages (zynthian's controller screens, a screen a row of 4): 4 × 4 cells in pads 1-4 of rows 2-5, a control set the paging window (two rows while 8 controllers are paged, else one), its rows lit; strips 1-4 its upper row, 5-8 its lower row; the encoder steps the sets. The Electra's pages: left-aligned, strips 1-6 the row, 7 the selected cell, 8 the extra.\nPAGE LEFT/RIGHT: the page (Select + PAGE on the host: the section), up / down: the row, left / right: the control set or the value of the selected cell. Without a source the grid shows a red cross.";
 const SNAPSHOTS_LONG: &str = "The host's snapshots (Select + SONG; again or another view button: back): the pads are the slots 1-64 from the top left.\nPad: load it (green: the active one). Shift + pad: store the current state into the slot (overwrite a stored one; a host with a list: a new one at the red pad). Clear + pad: remove it (no confirmation).\nThe host keeps the numbers, names, colours and the files.";
-const HOST_STRIPS_LONG: &str = "The host's pages in its Grid layout (rows of 6 cells, one control set a row): strips 2-7 are the cells of the active row, strips 1 and 8 are off. An 8-column page (zynthian's Mini pages, a row of 8 cells each): strips 1-8.\nSwipe a strip: the value (relative, no jumps); Shift: fine. Select + touch a strip: assign its cell to that remote slot of the host.\nThe encoder and PAGE LEFT/RIGHT: the previous / next row, across the pages (Select + PAGE: within the page). Shift / Select + encoder, and the encoder with Tempo, Swing, Perform, ... held: the encoder modes.";
+const HOST_STRIPS_LONG: &str = "The host's pages in its Grid layout (rows of 6 cells, one control set a row): strips 2-7 are the cells of the active row, strips 1 and 8 are off. An 8-column page (zynthian's Mini pages, a row of 8 cells each): strips 1-8. A 4-column page (zynthian's controller screens, a screen a row): strips 1-4 the upper row of the active control set (the paging window), 5-8 its lower row; the encoder steps the sets.\nSwipe a strip: the value (relative, no jumps); Shift: fine. Select + touch a strip: assign its cell to that remote slot of the host.\nThe encoder and PAGE LEFT/RIGHT: the previous / next row, across the pages (Select + PAGE: within the page). Shift / Select + encoder, and the encoder with Tempo, Swing, Perform, ... held: the encoder modes.";
 const STRIPS_SURFACE_LONG: &str = "Swipe a strip: the value (relative, no jumps); Shift: fine. Select + touch a strip: assign the cell to that remote slot of the host.";
 
 // ------------------------------------------------------------------------------------------

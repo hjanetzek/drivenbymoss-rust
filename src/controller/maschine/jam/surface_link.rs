@@ -20,15 +20,20 @@
 //!   as zynthian's Grid screen) in pad columns 2-7, columns 1 and 8 off ([`host_mapping`]: the
 //!   client switches the mapping with the source). An 8-column host page (zynthian's Mini pages,
 //!   a row of 8 cells each, doc/HOST_PAGE_PLAN.md §3.8): up to 6 Mini rows in pad columns 1-8
-//!   ([`host_mini_mapping`], the client switches by the page's columns).
+//!   ([`host_mini_mapping`], the client switches by the page's columns). A 4-column host page
+//!   (zynthian's controller screens, a screen a row of a 4 × 4 page, doc/HOST_PAGE_PLAN.md §3.9):
+//!   pad columns 1-4 of rows 2-5, the rows of the active control set (the paging window: one or
+//!   two rows) lit, the others a level lower ([`host_screens_mapping`]).
 //! - **Grid row 8:** the sections of the source (the host's processors); on an 8-column host page
 //!   pads 1-4 the active row's 4 context buttons (the cells after the grid block), pads 5-8 off.
 //! - **Strips:** the cells of the active row. The Electra: strips 1-8, with a 6-wide page strip 7
 //!   the selected cell (fine) and strip 8 the first extra. The host: strips 2-7, 1 and 8 off; on
-//!   an 8-column page strips 1-8. A swipe turns by the distance (relative, no jumps); with Shift
+//!   an 8-column page strips 1-8; on a 4-column page the active set's cells in reading order
+//!   (strips 1-4 its upper row, 5-8 its lower row; a set of one row 1-4). A swipe turns by the distance (relative, no jumps); with Shift
 //!   in fine steps.
 //! - **Main encoder:** the Electra: the selected cell (`selected.turn`); the host: the previous /
-//!   next row, at the ends of a page the page (as on the host page strips). With Shift the
+//!   next control set (a row; on a 4-column page the paging window), at the ends of a page the
+//!   page (as on the host page strips). With Shift the
 //!   selected cell, fine; its push resets the selected cell.
 //! - **PAGE LEFT/RIGHT:** the previous / next page (with Select on the host: the previous / next
 //!   section), **up / down:** the previous / next row,
@@ -41,7 +46,8 @@
 //! strips take the user mode's place). The strips have a client of their own on the host's
 //! **Grid layout** (rows of 6 cells, one control set per row, [`HostSource::grid`]): strips 2-7
 //! are the 6 cells of the host's active row, strips 1 and 8 are off ([`strips_mapping`]); on an
-//! 8-column page (Mini) strips 1-8 are its 8 cells ([`strips_mini_mapping`]). The grid
+//! 8-column page (Mini) strips 1-8 are its 8 cells ([`strips_mini_mapping`]), on a 4-column page
+//! the active set's cells in reading order ([`strips_screens_mapping`]). The grid
 //! keeps its view. The main encoder steps the row (at the first / last row of a page the previous
 //! page's last row / the next page), as PAGE LEFT/RIGHT do; Select + PAGE LEFT/RIGHT the row
 //! within the page, Select + a strip touch assigns the cell to a remote slot. Select + CONTROL
@@ -58,7 +64,7 @@ use crate::framework::ids::{ButtonId, ContinuousId, Modes, Views};
 use crate::controller::maschine::core::colors;
 use crate::framework::page_surface::client::{EncoderFunction, EncoderKind, PadFunction, SharedClient, SurfaceClient, SurfaceMapping, UiColors};
 use crate::framework::page_surface::view::{palette_index, palette_index_for_role, state_text, PageSurfaceMode, PageSurfaceView};
-use crate::framework::page_surface::host::{HostSource, GRID_COLUMNS, MINI_COLUMNS};
+use crate::framework::page_surface::host::{HostSource, GRID_COLUMNS, MINI_COLUMNS, SCREEN_COLUMNS};
 use crate::framework::color::ColorRole;
 use crate::framework::page_surface::{ColorDepth, Input, LinkState, PageSource, Slot, SlotKind};
 use crate::framework::surface_link::{LinkSource, DEFAULT_LINK};
@@ -130,15 +136,43 @@ pub fn host_mini_mapping() -> SurfaceMapping {
     styled(mapping)
 }
 
+/// The rows of a 4-column host page (zynthian's controller screens, a screen a row): the full
+/// surface shows them in grid rows 2-5.
+const SCREEN_ROWS: usize = 4;
+
+/// The cells of the active control set on the strips of a 4-column host page: a set of two rows
+/// (8 controllers paged) on strips 1-4 (its upper row) and 5-8 (its lower row), a set of one row
+/// on strips 1-4.
+const SET_STRIPS: usize = 8;
+
+/// The mapping of the full surface with the host source on a 4-column page (zynthian's
+/// controller screens, a screen a row of 4 × 4, [`SCREEN_COLUMNS`]): row 1 the page list and row
+/// 8 the sections as on a 6-column page; the cells in pad columns 1-4 of rows 2-5 (cell =
+/// row · 4 + column), pad columns 5-8 off; the rows of the active control set (the paging
+/// window: one or two rows) lit as active, the others a level lower; strips 1-8 the cells of the
+/// active set in reading order ([`EncoderFunction::SetSlot`]). The client switches to it while
+/// the page is at most 4 columns wide ([`SurfaceClient::with_columns_range_mapping`]).
+pub fn host_screens_mapping() -> SurfaceMapping {
+    full_surface_cells_mapping(0, SCREEN_COLUMNS, SCREEN_ROWS, set_strips())
+}
+
+fn set_strips() -> Vec<EncoderFunction> {
+    (0..SET_STRIPS).map(EncoderFunction::SetSlot).collect()
+}
+
 /// The full surface: the page list and the previous / next page in grid row 1, `columns` cell
 /// columns from pad column `x` in rows 2-7, the sections in row 8; the strips and the encoder.
 fn full_surface_mapping(x: usize, columns: usize, encoders: Vec<EncoderFunction>) -> SurfaceMapping {
+    full_surface_cells_mapping(x, columns, 6, encoders)
+}
+
+fn full_surface_cells_mapping(x: usize, columns: usize, rows: usize, encoders: Vec<EncoderFunction>) -> SurfaceMapping {
     styled(
         SurfaceMapping::new(8, 8)
             .page_list_row_at(0, 0, 6)
             .pad(6, 0, PadFunction::PagePrev)
             .pad(7, 0, PadFunction::PageNext)
-            .cells_at(x, 1, columns, 6)
+            .cells_at(x, 1, columns, rows)
             .section_list_row_at(0, 7, 8)
             .encoders(EncoderKind::Absolute, encoders),
     )
@@ -180,6 +214,13 @@ pub fn strips_mini_mapping() -> SurfaceMapping {
     strips_with((0..MINI_COLUMNS).map(EncoderFunction::RowSlot).collect())
 }
 
+/// The mapping of the host page strips on a 4-column page (zynthian's controller screens):
+/// strips 1-8 the cells of the active control set in reading order, 1-4 its upper row and 5-8
+/// its lower row (8 controllers paged), or 1-4 its one row (5-8 dark).
+pub fn strips_screens_mapping() -> SurfaceMapping {
+    strips_with(set_strips())
+}
+
 fn strips_with(encoders: Vec<EncoderFunction>) -> SurfaceMapping {
     let mut mapping = SurfaceMapping::new(8, 8).encoders(EncoderKind::Absolute, encoders).main_encoder(RelativeEncoding::TwosComplement);
     mapping.touch_encoders = true;
@@ -199,12 +240,19 @@ const HOST_ROWS: usize = 6;
 fn full_surface_client() -> SharedClient {
     let mapping = mapping();
     let sources: Vec<Box<dyn PageSource>> = vec![Box::new(LinkSource::new(DEFAULT_LINK, mapping.capabilities())), Box::new(HostSource::grid_rows(HOST_ROWS))];
-    SurfaceClient::new(mapping, sources).with_source_mapping(HOST_SOURCE, host_mapping()).with_columns_mapping(HOST_SOURCE, MINI_COLUMNS, host_mini_mapping()).into_shared()
+    SurfaceClient::new(mapping, sources)
+        .with_source_mapping(HOST_SOURCE, host_mapping())
+        .with_columns_mapping(HOST_SOURCE, MINI_COLUMNS, host_mini_mapping())
+        .with_columns_range_mapping(HOST_SOURCE, 1..=SCREEN_COLUMNS, host_screens_mapping())
+        .into_shared()
 }
 
 impl JamSurface {
     pub fn new() -> Self {
-        let strips = SurfaceClient::new(strips_mapping(), vec![Box::new(HostSource::grid())]).with_columns_mapping(0, MINI_COLUMNS, strips_mini_mapping()).into_shared();
+        let strips = SurfaceClient::new(strips_mapping(), vec![Box::new(HostSource::grid())])
+            .with_columns_mapping(0, MINI_COLUMNS, strips_mini_mapping())
+            .with_columns_range_mapping(0, 1..=SCREEN_COLUMNS, strips_screens_mapping())
+            .into_shared();
         JamSurface { client: full_surface_client(), strips, active: false, previous: None, pending_text: None, start: 0 }
     }
 }
@@ -237,6 +285,22 @@ pub fn shows_host(ctx: &Ctx) -> bool {
 /// [`host_mini_mapping`]).
 pub fn shows_host_mini_page(ctx: &Ctx) -> bool {
     shows_host(ctx) && surface(ctx).client.borrow().page_columns() >= MINI_COLUMNS
+}
+
+/// True while the full surface shows a 4-column page of the host (zynthian's controller
+/// screens, [`host_screens_mapping`]).
+pub fn shows_host_screen_page(ctx: &Ctx) -> bool {
+    shows_host(ctx) && is_screen_page(surface(ctx).client.borrow().page_columns())
+}
+
+/// True while the host page strips show a 4-column page (strips 1-8 the active set).
+pub fn strips_show_screen_page(ctx: &Ctx) -> bool {
+    are_strips_active(ctx) && is_screen_page(surface(ctx).strips.borrow().page_columns())
+}
+
+/// A page of zynthian's controller screens (4 columns; 0: no page).
+fn is_screen_page(columns: usize) -> bool {
+    (1..=SCREEN_COLUMNS).contains(&columns)
 }
 
 /// True while the host page strips show an 8-column page (strips 1-8).
@@ -498,8 +562,7 @@ impl TriggerCommand for StripTouchCommand {
         if ctx.surface.is_select_pressed() {
             if event == ButtonEvent::Down {
                 ctx.surface.set_trigger_consumed(ButtonId::Select);
-                let column = client.borrow().encoder_column(self.index);
-                let name = column.and_then(|column| client.borrow_mut().assign_row_cell(column, self.index as i32));
+                let name = client.borrow_mut().assign_encoder_cell(self.index, self.index as i32);
                 if let Some(name) = name {
                     let what = if name.is_empty() { "-".to_string() } else { name };
                     ctx.notify(&format!("Remote {}: {what}", self.index + 1));

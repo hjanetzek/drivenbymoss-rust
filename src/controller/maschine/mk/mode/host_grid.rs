@@ -10,21 +10,26 @@
 //! - **Encoders 2-7:** the 6 cells of the host's active row (a turn is `HostPageCellTurn` by the
 //!   detents, Shift fine; a touch `HostPageCellTouch`). Encoders 1 and 8 have no function
 //!   ([`mapping`]). On an 8-column page (zynthian's Mini pages, a row of 8 cells each) encoders
-//!   1-8 are the 8 cells ([`mini_mapping`]; the client switches by the page's columns).
+//!   1-8 are the 8 cells ([`mini_mapping`]; the client switches by the page's columns). On a
+//!   4-column page (zynthian's controller screens, a screen a row of 4 × 4, the control set the
+//!   paging window) encoders 1-8 are the cells of the active set in reading order: 1-4 its upper
+//!   row, 5-8 its lower row while 8 controllers are paged; with one row a set 1-4 ([`screens_mapping`]).
 //! - **Main encoder, ◂ ▸:** the previous / next row; at the first / last row of a page the
 //!   previous page's last row / the next page (`step_set_or_page`). Shift + ◂ ▸: the page.
 //! - **Displays:** above encoders 2-7 the names (the host's selected cell marked with `>`) and
 //!   the value texts of the cells (a switch without one "On" / "Off"); the columns of encoders 1
 //!   and 8 the page and row names and their positions. On an 8-column page all 8 columns are
 //!   cells; the page and the row (names and positions) come as a notification when the row or
-//!   the page changes (and when the mode shows an 8-column page).
+//!   the page changes (and when the mode shows an 8-column page). The same on a 4-column page:
+//!   the 8 columns are the active set's cells (5-8 blank for a set of one row), the set (its
+//!   name and position) in the notification.
 //! - [`sync`] keeps `HostPageShow` on while the parameters mode is active.
 
 use super::{shorten_and_fix_ascii, with_display, MAIN_ENCODER};
 use crate::framework::ctx::Ctx;
 use crate::framework::ids::Modes;
 use crate::framework::page_surface::client::{EncoderFunction, EncoderKind, SharedClient, SurfaceClient, SurfaceMapping};
-use crate::framework::page_surface::host::{HostSource, GRID_COLUMNS, MINI_COLUMNS};
+use crate::framework::page_surface::host::{HostSource, GRID_COLUMNS, MINI_COLUMNS, SCREEN_COLUMNS};
 use crate::framework::page_surface::Input;
 use crate::framework::value_changer::RelativeEncoding;
 
@@ -42,6 +47,13 @@ pub fn mini_mapping() -> SurfaceMapping {
     with_encoders((0..MINI_COLUMNS).map(EncoderFunction::RowSlot).collect())
 }
 
+/// The mapping on a 4-column page (zynthian's controller screens, a screen a row): encoders 1-8
+/// the cells of the active control set in reading order, 1-4 its upper row and 5-8 its lower
+/// row (8 controllers paged), or 1-4 its one row (5-8 nothing).
+pub fn screens_mapping() -> SurfaceMapping {
+    with_encoders((0..8).map(EncoderFunction::SetSlot).collect())
+}
+
 fn with_encoders(encoders: Vec<EncoderFunction>) -> SurfaceMapping {
     let mut mapping = SurfaceMapping::new(0, 0).encoders(EncoderKind::Relative(RelativeEncoding::TwosComplement), encoders).main_encoder(RelativeEncoding::TwosComplement);
     mapping.touch_encoders = true;
@@ -50,7 +62,10 @@ fn with_encoders(encoders: Vec<EncoderFunction>) -> SurfaceMapping {
 
 /// A client on the host source in the Grid layout (the mapping by the page's columns).
 pub fn client() -> SharedClient {
-    SurfaceClient::new(mapping(), vec![Box::new(HostSource::grid())]).with_columns_mapping(0, MINI_COLUMNS, mini_mapping()).into_shared()
+    SurfaceClient::new(mapping(), vec![Box::new(HostSource::grid())])
+        .with_columns_mapping(0, MINI_COLUMNS, mini_mapping())
+        .with_columns_range_mapping(0, 1..=SCREEN_COLUMNS, screens_mapping())
+        .into_shared()
 }
 
 /// The tick: `HostPageShow` on while the parameters mode is active (also under a temporary
@@ -99,7 +114,8 @@ impl HostGrid {
         let position = |label: &str, index: usize, count: usize| if count == 0 { String::new() } else { format!("{label}{}/{count}", index + 1) };
         let row = model.active_set.unwrap_or(model.active_row);
         let row_name = model.sets.get(row).map(|s| s.name.clone()).unwrap_or_default();
-        let rows = model.sets.len().max(if model.pages.is_empty() { 0 } else { model.rows });
+        // (with sets their count: a 4-column page's sets are the paging window, not the rows)
+        let rows = if model.has_sets() { model.sets.len() } else if model.pages.is_empty() { 0 } else { model.rows };
         (model.page, row, model.page_name().to_string(), row_name, position("P", model.page, model.pages.len()), position("R", row, rows))
     }
 
@@ -107,7 +123,7 @@ impl HostGrid {
     /// notified instead.
     fn cells_take_the_display(&self) -> bool {
         let client = self.client.borrow();
-        client.is_attached() && !client.model().pages.is_empty() && (0..client.mapping().encoders.len()).all(|index| client.encoder_column(index).is_some())
+        client.is_attached() && !client.model().pages.is_empty() && (0..client.mapping().encoders.len()).all(|index| client.encoder_turns_a_cell(index))
     }
 
     /// The notification of the page and the row on an 8-column page, e.g.
@@ -129,8 +145,11 @@ impl HostGrid {
         let model = client.model();
         let mut infos = [(shorten_and_fix_ascii(&page, 6), shorten_and_fix_ascii(&row, 6)), (page_position, row_position)].into_iter();
         (0..client.mapping().encoders.len())
-            .map(|index| match client.encoder_column(index) {
-                Some(column) => match model.slot_id(model.active_row, column).and_then(|id| model.slot(id).map(|slot| (id, slot))) {
+            .map(|index| {
+                if !client.encoder_turns_a_cell(index) {
+                    return infos.next().unwrap_or_default();
+                }
+                match client.encoder_cell(index).and_then(|id| model.slot(id).map(|slot| (id, slot))) {
                     // A relative cell (a Lua widget's knob) has no value text: its name only; a
                     // switch without one "On" / "Off"
                     Some((id, slot)) if slot.kind != crate::framework::page_surface::SlotKind::Empty && slot.enabled => {
@@ -139,8 +158,7 @@ impl HostGrid {
                         (name, shorten_and_fix_ascii(slot.display_text(), 6))
                     }
                     _ => (String::new(), String::new()),
-                },
-                None => infos.next().unwrap_or_default(),
+                }
             })
             .collect()
     }

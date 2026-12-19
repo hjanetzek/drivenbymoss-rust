@@ -1221,3 +1221,202 @@ fn the_strips_show_switches_on_or_off() {
     let strips = jam_surface::fader_configs(rig.ctx()).unwrap();
     assert_eq!(configs(&strips), [(114, full), (64, full), (127, full), (127, full)]);
 }
+
+/// A host page of zynthian's controller screens as the Grid layout reports it
+/// (doc/HOST_PAGE_PLAN.md §3.9): 4 columns, 4 rows (a screen a row, controller k in column k;
+/// screen 1 has 2 controllers, its places 6 and 7 empty), the control sets the paging window of
+/// `set_rows` rows (2 while 8 controllers are paged, else 1: `HostCellSet` = row / set_rows, the
+/// empty places too); pages Chain, Helm 1-4, Helm 5-8. Cell c: a fader at the value c / 16.
+fn screens_report(page: i32, set_rows: usize, row: usize) -> String {
+    let sets = 4 / set_rows;
+    let mut lines = vec![
+        "hostpage/epoch 4".to_string(),
+        "hostpage/exists 1".into(),
+        "hostpage/title zynthian · Synth".into(),
+        "hostpage/columns 4".into(),
+        "hostpage/rows 4".into(),
+        "hostpage/page/count 3".into(),
+        "hostpage/page/0/name Chain".into(),
+        "hostpage/page/1/name Helm 1-4".into(),
+        "hostpage/page/2/name Helm 5-8".into(),
+        format!("hostpage/page/selected {page}"),
+        "hostpage/section/count 2".into(),
+        "hostpage/section/0/name Chain".into(),
+        "hostpage/section/0/color 200 200 200".into(),
+        "hostpage/section/1/name Helm".into(),
+        "hostpage/section/1/color 255 80 0".into(),
+        "hostpage/section/selected 1".into(),
+        format!("hostpage/set/count {sets}"),
+    ];
+    for s in 0..sets {
+        lines.push(format!("hostpage/set/{s}/name Window {}", s + 1));
+        lines.push(format!("hostpage/set/{s}/section 1"));
+    }
+    for cell in 0..16 {
+        let set = cell / 4 / set_rows;
+        if cell == 6 || cell == 7 {
+            lines.extend([format!("hostpage/cell/{cell}/kind 0"), format!("hostpage/cell/{cell}/enabled 0"), format!("hostpage/cell/{cell}/set {set}")]);
+            continue;
+        }
+        lines.extend([
+            format!("hostpage/cell/{cell}/kind 1"),
+            format!("hostpage/cell/{cell}/name C{cell}"),
+            format!("hostpage/cell/{cell}/color 255 80 0"),
+            format!("hostpage/cell/{cell}/value {}", cell as f64 / 16.0),
+            format!("hostpage/cell/{cell}/text T{cell}"),
+            format!("hostpage/cell/{cell}/enabled 1"),
+            format!("hostpage/cell/{cell}/set {set}"),
+        ]);
+    }
+    lines.push(format!("hostpage/set/selected {}", row / set_rows));
+    lines.push(format!("hostpage/row {row}"));
+    lines.push(format!("hostpage/cell/selected {}", row * 4));
+    lines.join("\n") + "\n"
+}
+
+/// The strips' values (0 for a dark one) and whether each is lit.
+fn strip_values(rig: &mut Rig) -> Vec<(i32, bool)> {
+    jam_surface::fader_configs(rig.ctx()).unwrap().iter().map(|s| (s.value, s.color != 0)).collect()
+}
+
+/// The value of cell c on a strip (c / 16 of 127), lit.
+fn strip(cell: usize) -> (i32, bool) {
+    ((cell as f64 / 16.0 * 127.0).round() as i32, true)
+}
+
+#[test]
+fn screen_pages_on_the_full_surface() {
+    let mut rig = Rig::new(true);
+    let client = jam_surface::client(rig.ctx());
+    rig.select_control();
+    assert_eq!(rig.host_commands(), [show(true)]);
+    // Paging 8: sets of two rows, rows 2 and 3 (set 1) active
+    rig.app.update_model(&screens_report(1, 2, 2));
+    rig.advance(60);
+    assert!(jam_surface::shows_host_screen_page(rig.ctx()));
+    assert_eq!(client.borrow().model().columns, 4);
+    let orange = Rgb::new(255, 80, 0);
+    let full = palette_index_for_role(rig.ctx(), orange, ColorRole::Normal);
+    let medium = palette_index_for_role(rig.ctx(), orange, ColorRole::Inactive);
+    // Pad columns 1-4 of rows 2-5: the active set's rows (pad rows 4, 5) full, the others a level
+    // lower; the empty places 6, 7 and pad columns 5-8 dark; row 1 the pages, row 8 the sections
+    for y in 1..5usize {
+        for x in 0..4usize {
+            let cell = (y - 1) * 4 + x;
+            let expected = if cell == 6 || cell == 7 {
+                0
+            } else if y >= 3 {
+                full
+            } else {
+                medium
+            };
+            // (the selected cell 8 blinks in its pale colour)
+            if cell != 8 {
+                assert_eq!(rig.pad_color(x as i32, y as i32), expected, "pad ({x}, {y})");
+            }
+        }
+        for x in 4..8 {
+            assert_eq!(rig.pad_color(x, y as i32), 0, "pad column {} dark", x + 1);
+        }
+    }
+    assert_eq!((rig.pad_color(0, 5), rig.pad_color(0, 6)), (0, 0), "rows 6-7 dark");
+    assert_ne!(rig.pad_color(1, 7), 0, "the section Helm");
+    // Strips 1-4 the set's upper row (cells 8-11), 5-8 its lower row (12-15)
+    assert_eq!(strip_values(&mut rig), (8..16).map(strip).collect::<Vec<_>>());
+    // Pads: cell row · 4 + column; strips 1 and 8: cells 8 and 15
+    rig.pad(0, 1);
+    rig.pad(3, 4);
+    rig.pad(5, 2);
+    for s in [0u8, 7] {
+        rig.cc(JAM_FADER_TOUCH1 + s, 127);
+        rig.cc(JAM_FADER1 + s, 60);
+        rig.cc(JAM_FADER1 + s, 64);
+        rig.cc(JAM_FADER_TOUCH1 + s, 0);
+    }
+    rig.advance(30);
+    let press = |cell, value| cmd_text(Cmd::HostPageCellPress { cell, epoch: 4, value });
+    let touch = |cell, value| cmd_text(Cmd::HostPageCellTouch { cell, epoch: 4, value });
+    let turn = |cell| cmd_text(Cmd::HostPageCellTurn { cell, epoch: 4, unit: TurnUnit::Travel, resolution: Resolution::Normal, delta: 4 });
+    assert_eq!(rig.host_commands(), [press(0, true), press(0, false), press(15, true), press(15, false), touch(8, true), turn(8), touch(8, false), touch(15, true), turn(15), touch(15, false)]);
+    // The encoder steps the sets (the window), at the last the next page; no new show
+    rig.encoder(-1);
+    assert_eq!(rig.host_commands(), [cmd_text(Cmd::HostPageSet { set: 0 })]);
+    rig.encoder(1);
+    assert_eq!(rig.host_commands(), [cmd_text(Cmd::HostPagePage { end: PageEnd::First, page: 2 })]);
+    // The first set: strips 1-4 cells 0-3, 5-8 cells 4, 5 and the two empty places (dark)
+    rig.app.update_model(&screens_report(1, 2, 1));
+    rig.advance(30);
+    let mut expected: Vec<_> = (0..6).map(strip).collect();
+    expected.extend([(0, false), (0, false)]);
+    assert_eq!(strip_values(&mut rig), expected);
+    rig.encoder(-1);
+    assert_eq!(rig.host_commands(), [cmd_text(Cmd::HostPagePage { end: PageEnd::Last, page: 0 })]);
+
+    // Paging 4: a set a row; row 1 active (its 2 controllers on strips 1-2, 3-8 dark)
+    rig.app.update_model(&screens_report(1, 1, 1));
+    rig.advance(30);
+    let mut expected = vec![strip(4), strip(5)];
+    expected.extend([(0, false); 6]);
+    assert_eq!(strip_values(&mut rig), expected);
+    // Row 0 a level lower, row 2 too; row 1 full
+    assert_eq!((rig.pad_color(1, 1), rig.pad_color(1, 2), rig.pad_color(1, 3)), (medium, full, medium));
+    rig.encoder(1);
+    rig.encoder(1);
+    assert_eq!(rig.host_commands(), [cmd_text(Cmd::HostPageSet { set: 2 }), cmd_text(Cmd::HostPageSet { set: 2 })]);
+    // UP / DOWN: the rows
+    rig.press(JAM_NAV_DOWN);
+    rig.advance(30);
+    assert_eq!(rig.host_commands(), [cmd_text(Cmd::HostPageRow { row: 2 })]);
+    assert!(shows(&rig).is_empty(), "a geometry change sends no show");
+
+    // A 6-column page: the old layout (pad columns 2-7, strips 2-7)
+    rig.app.update_model(&grid_report(1, 0, 1));
+    rig.advance(60);
+    assert!(!jam_surface::shows_host_screen_page(rig.ctx()));
+    assert_eq!((rig.pad_color(0, 2), rig.pad_color(7, 2)), (0, 0));
+    assert_ne!(rig.pad_color(1, 2), 0);
+    let strips = jam_surface::fader_configs(rig.ctx()).unwrap();
+    assert_eq!((strips[0].color, strips[7].color), (0, 0));
+}
+
+#[test]
+fn screen_pages_on_the_host_page_strips() {
+    let mut rig = Rig::strips();
+    // Paging 8: strips 1-4 the upper row of the active set, 5-8 its lower row
+    rig.app.update_model(&screens_report(1, 2, 3));
+    rig.advance(60);
+    assert!(jam_surface::strips_show_screen_page(rig.ctx()));
+    assert_eq!(strip_values(&mut rig), (8..16).map(strip).collect::<Vec<_>>());
+    rig.cc(JAM_FADER_TOUCH1 + 4, 127);
+    rig.cc(JAM_FADER1 + 4, 60);
+    rig.cc(JAM_FADER1 + 4, 64);
+    rig.advance(30);
+    let commands = rig.host_commands();
+    assert!(commands.contains(&cmd_text(Cmd::HostPageCellTurn { cell: 12, epoch: 4, unit: TurnUnit::Travel, resolution: Resolution::Normal, delta: 4 })), "{commands:?}");
+    rig.cc(JAM_FADER_TOUCH1 + 4, 0);
+    // Select + a strip touch: its cell to the remote slot
+    rig.cc(JAM_SELECT, 127);
+    rig.cc(JAM_FADER_TOUCH1 + 5, 127);
+    rig.cc(JAM_FADER_TOUCH1 + 5, 0);
+    rig.cc(JAM_SELECT, 0);
+    rig.advance(30);
+    assert!(rig.host_commands().contains(&cmd_text(Cmd::HostPageCellAssign { cell: 13, epoch: 4, slot: 5 })));
+    // The encoder: the sets, at the last the next page
+    rig.encoder(1);
+    assert_eq!(rig.host_commands(), [cmd_text(Cmd::HostPagePage { end: PageEnd::First, page: 2 })]);
+    rig.encoder(-1);
+    assert_eq!(rig.host_commands(), [cmd_text(Cmd::HostPageSet { set: 0 })]);
+    // Paging 4: strips 1-4 the row, 5-8 dark
+    rig.app.update_model(&screens_report(1, 1, 3));
+    rig.advance(30);
+    let mut expected: Vec<_> = (12..16).map(strip).collect();
+    expected.extend([(0, false); 4]);
+    assert_eq!(strip_values(&mut rig), expected);
+    assert!(rig.ctx().views.is_active(Views::Chords), "the grid keeps its view");
+    // Back to 6 columns: strips 2-7
+    rig.app.update_model(&grid_report(1, 0, 1));
+    rig.advance(60);
+    let strips = jam_surface::fader_configs(rig.ctx()).unwrap();
+    assert_eq!((strips[0].color, strips[7].color), (0, 0));
+    assert!(shows(&rig).is_empty());
+}

@@ -549,3 +549,96 @@ fn mini_pages_on_encoders_1_to_8_and_the_page_as_a_notification() {
     rig.advance(30);
     assert!(rig.host_commands().iter().all(|c| !c.contains("HostPageShow")) && rig.host_commands().is_empty());
 }
+
+/// A host page of zynthian's controller screens (doc/HOST_PAGE_PLAN.md §3.9): 4 columns, 4 rows
+/// (a screen a row; screen 1 has 2 controllers), the control sets the paging window of
+/// `set_rows` rows; pages Chain, Helm 1-4, Helm 5-8. Cell c: `C{c}`, text `T{c}`.
+fn screens_report(set_rows: usize, row: usize) -> String {
+    let sets = 4 / set_rows;
+    let mut lines = vec![
+        "hostpage/epoch 1".to_string(),
+        "hostpage/exists 1".into(),
+        "hostpage/columns 4".into(),
+        "hostpage/rows 4".into(),
+        "hostpage/page/count 3".into(),
+        "hostpage/page/0/name Chain".into(),
+        "hostpage/page/1/name Helm".into(),
+        "hostpage/page/2/name Helm 2".into(),
+        "hostpage/page/selected 1".into(),
+        format!("hostpage/set/count {sets}"),
+    ];
+    for s in 0..sets {
+        lines.push(format!("hostpage/set/{s}/name Win {}", s + 1));
+    }
+    for cell in 0..16 {
+        let set = cell / 4 / set_rows;
+        let kind = if cell == 6 || cell == 7 { 0 } else { 1 };
+        lines.extend([
+            format!("hostpage/cell/{cell}/kind {kind}"),
+            format!("hostpage/cell/{cell}/name C{cell}"),
+            format!("hostpage/cell/{cell}/value 0.5"),
+            format!("hostpage/cell/{cell}/text T{cell}"),
+            format!("hostpage/cell/{cell}/enabled {}", (kind != 0) as i32),
+            format!("hostpage/cell/{cell}/set {set}"),
+        ]);
+    }
+    lines.extend([format!("hostpage/set/selected {}", row / set_rows), format!("hostpage/row {row}"), format!("hostpage/cell/selected {}", row * 4)]);
+    lines.join("\n") + "\n"
+}
+
+#[test]
+fn screen_pages_on_encoders_1_to_8_the_active_set() {
+    let mut rig = Rig::host_grid();
+    rig.advance(1500);
+    let cells = |line: &str| line.chars().collect::<Vec<_>>().chunks(7).map(|c| c.iter().collect::<String>().trim_end().to_string()).collect::<Vec<_>>();
+    // Paging 8: a set of two rows (rows 2 and 3): the set as a notification, then the 8 cells
+    rig.app.update_model(&screens_report(2, 2));
+    rig.advance(30);
+    let (top, _) = rig.display();
+    assert!(top.contains("Helm P2/3 - Win 2 R2/2"), "{top}");
+    rig.advance(1500);
+    let (top, bottom) = rig.display();
+    assert_eq!(cells(&top), [">C8", "C9", "C10", "C11", "C12", "C13", "C14", "C15"], "{top}");
+    assert_eq!(cells(&bottom), ["T8", "T9", "T10", "T11", "T12", "T13", "T14", "T15"], "{bottom}");
+    rig.backend.take_calls();
+    // Encoders 1-4: the upper row (cells 8-11), 5-8 the lower row (12-15)
+    for knob in 0..8 {
+        rig.knob(knob, 1);
+    }
+    rig.advance(30);
+    assert_eq!(rig.host_commands(), (8..16).map(|cell| turn(cell, 1, Resolution::Normal)).collect::<Vec<_>>());
+    // The encoder: the sets, at the last the next page
+    rig.encoder(-1);
+    assert_eq!(rig.host_commands(), [cmd_text(Cmd::HostPageSet { set: 0 })]);
+    rig.encoder(1);
+    assert_eq!(rig.host_commands(), [cmd_text(Cmd::HostPagePage { end: PageEnd::First, page: 2 })]);
+    // The first set: the empty places 6, 7 blank and no turn
+    rig.app.update_model(&screens_report(2, 0));
+    rig.advance(1500);
+    let (top, _) = rig.display();
+    assert_eq!(cells(&top), [">C0", "C1", "C2", "C3", "C4", "C5", "", ""], "{top}");
+    rig.backend.take_calls();
+    rig.knob(6, 1);
+    rig.advance(30);
+    assert!(rig.host_commands().is_empty());
+
+    // Paging 4: a set a row; encoders 1-4 its cells, 5-8 nothing (blank)
+    rig.app.update_model(&screens_report(1, 3));
+    rig.advance(1500);
+    let (top, _) = rig.display();
+    assert_eq!(cells(&top), [">C12", "C13", "C14", "C15", "", "", "", ""], "{top}");
+    rig.backend.take_calls();
+    rig.knob(0, 1);
+    rig.knob(4, 1);
+    rig.advance(30);
+    assert_eq!(rig.host_commands(), [turn(12, 1, Resolution::Normal)]);
+    rig.encoder(-1);
+    assert_eq!(rig.host_commands(), [cmd_text(Cmd::HostPageSet { set: 2 })]);
+
+    // Back to a 6-column page: encoders 2-7 as before, no new show
+    rig.app.update_model(&grid_report(1, 0, 1));
+    rig.advance(1500);
+    let (top, _) = rig.display();
+    assert_eq!(cells(&top), ["Chain", "Wave", ">Trnsp", "Tune", "Volume", "Cutoff", "Rsonnc", "P1/2"], "{top}");
+    assert!(rig.host_commands().is_empty());
+}

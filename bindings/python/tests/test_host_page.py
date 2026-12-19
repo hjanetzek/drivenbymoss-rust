@@ -223,6 +223,41 @@ class MiniTest(unittest.TestCase):
         self.assertEqual(out[M.HOST_PAGE_COUNT], 4 + 10)
         self.assertEqual((out[M.HOST_PAGE_COLUMNS], out[M.HOST_PAGE_ROWS], out[M.HOST_CELL_NAME | 8 << 16]), (8, 1, "P7 Btn 1"))
 
+    def test_screen_pages_with_the_paging_window_as_the_set(self):
+        daw = SimDaw().build(tracks=[("Synth", "INSTRUMENT")], scenes=4)
+        daw.tracks[0].select()
+        pages = HostPages(daw, screen_paging=8)
+        view = HostPageView(pages)
+        view.show(6, protocol.HostPageLayout.GRID, True, lambda: None, 6)
+        out = self.report(view)
+        # Helm's 11 pages: host pages of 4 + 4 + 3 rows; the Chain one row
+        self.assertEqual([out[M.HOST_PAGE_NAME | p << 16] for p in range(out[M.HOST_PAGE_COUNT])], ["Chain", "Helm 1-4", "Helm 5-8", "Helm 9-11", "Reverb"])
+        self.assertEqual((out[M.HOST_PAGE_COLUMNS], out[M.HOST_PAGE_ROWS], out[M.HOST_SET_COUNT]), (4, 1, 1))
+        view.select_window(1)
+        out = self.report(view)
+        self.assertEqual((out[M.HOST_PAGE_COLUMNS], out[M.HOST_PAGE_ROWS], out[M.HOST_SET_COUNT]), (4, 4, 2))
+        self.assertEqual([out[M.HOST_SET_NAME | i << 16] for i in range(2)], ["Osc 1 / Osc 2", "Filter / Filter env"])
+        self.assertEqual([out[M.HOST_CELL_NAME | c << 16] for c in (0, 3, 4, 8, 15)], ["Wave", "Volume", "Wave", "Cutoff", "Release"])
+        self.assertEqual([out[M.HOST_CELL_SET | c << 16] for c in (0, 7, 8, 15)], [0, 0, 1, 1])
+        self.assertEqual((out[M.HOST_SET_SELECTED], out[M.HOST_PAGE_ROW], out[M.HOST_CELL_SELECTED]), (0, 0, 0))
+        # The second set: its first row (Filter)
+        view.select_set(1)
+        out = self.report(view)
+        self.assertEqual((out[M.HOST_SET_SELECTED], out[M.HOST_PAGE_ROW], pages.screen.page), (1, 2, 3))
+        # Helm 9-11: Arpeggiator, Mod wheel and Master (2 controllers each, the gaps empty places
+        # of their set); the last set one row
+        view.select_window(3)
+        out = self.report(view)
+        self.assertEqual((out[M.HOST_PAGE_ROWS], out[M.HOST_SET_COUNT]), (3, 2))
+        self.assertEqual((out[M.HOST_CELL_KIND | 6 << 16], out[M.HOST_CELL_SET | 6 << 16], out[M.HOST_CELL_NAME | 8 << 16]), (KIND_EMPTY, 0, "Volume"))
+        self.assertEqual((out[M.HOST_CELL_SET | 11 << 16], out[M.HOST_SET_NAME | 1 << 16]), (1, "Master"))
+        # Paging 4: a set a row
+        pages.screen_paging = 4
+        view.select_window(1)
+        out = self.report(view)
+        self.assertEqual(out[M.HOST_SET_COUNT], 4)
+        self.assertEqual([out[M.HOST_CELL_SET | c << 16] for c in (0, 4, 8, 15)], [0, 1, 2, 3])
+
 
 class EndToEndTest(unittest.TestCase):
     """The JAM in the core with the simulated host pages."""
@@ -406,6 +441,56 @@ class MiniEndToEndTest(unittest.TestCase):
         self.cc(20, 0)
         self.bridge.advance(100)
         self.assertEqual({c.split("/")[1] for c, _ in self.host_commands() if c.startswith("cell/")}, {"8"})
+        self.assertEqual(self.bridge.core_errors(), [])
+
+
+class ScreenPagesEndToEndTest(unittest.TestCase):
+    """The JAM's full surface on the opt-in screen pages (4 × 4, a zynthian page a row, the
+    paging window of 8 the set): pad columns 1-4, strips 1-8 the set's two rows."""
+
+    cc, pad, led, host_commands = EndToEndTest.cc, EndToEndTest.pad, EndToEndTest.led, EndToEndTest.host_commands
+
+    def setUp(self):
+        self.daw = SimDaw().build(tracks=[("Synth", "INSTRUMENT")], scenes=4)
+        self.daw.tracks[0].select()
+        self.daw.host_pages = HostPages(self.daw, screen_paging=8)
+        self.bridge = Bridge(self.daw, JAM, tempfile.mkdtemp(prefix="dbm-host-page-screens-"), "Bitwig Studio 5.3")
+        self.addCleanup(self.bridge.close)
+        self.bridge.start()
+        self.bridge.wait_for_startup()
+        self.bridge.advance(1100)
+
+    def test_screen_pages_on_the_full_surface(self):
+        pages = self.daw.host_pages
+        self.bridge.commands.log.clear()
+        for control, value in ((50, 127), (39, 127), (39, 0), (50, 0)):
+            self.cc(control, value)
+        self.bridge.advance(200)
+        self.assertEqual(self.host_commands(), [("show/6/6/6/1/grid", 1)])
+        # PAGE RIGHT: Helm 1-4 (4 columns), no new show
+        self.cc(93, 127)
+        self.cc(93, 0)
+        self.bridge.advance(100)
+        self.assertEqual([c for c, _ in self.host_commands()], ["page/first"])
+        self.assertEqual(pages.screen.page, 1)
+        for y in range(1, 5):
+            self.assertNotEqual(self.led(0, y) or 0, 0, f"pad column 1, row {y}")
+            self.assertEqual(self.led(4, y) or 0, 0, f"pad column 5, row {y}")
+        # Strip 5 is the set's lower row's first cell (Osc 2's Wave, cell 4)
+        self.cc(24, 127)
+        for position in (30, 50, 70):
+            self.cc(12, position)
+            self.bridge.advance(30)
+        self.cc(24, 0)
+        self.bridge.advance(100)
+        self.assertEqual({c.split("/")[1] for c, _ in self.host_commands() if c.startswith("cell/")}, {"4"})
+        self.assertEqual(pages.pages()[2][1].controls[0].text, "Noise")
+        # The encoder: the next set (rows 2-3), then the next page
+        for _ in range(2):
+            self.cc(57, 1)
+            self.bridge.advance(100)
+        self.assertEqual(self.host_commands(), [("set", 1), ("page/first", 2)])
+        self.assertEqual(pages.screen.page, 5)
         self.assertEqual(self.bridge.core_errors(), [])
 
 

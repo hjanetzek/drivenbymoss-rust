@@ -51,6 +51,13 @@ pub const GRID_COLUMNS: usize = 6;
 /// ([`super::client::SurfaceClient::with_columns_mapping`]); its `HostPageShow` stays the same.
 pub const MINI_COLUMNS: usize = 8;
 
+/// The columns of a host page of zynthian's **controller screens** in the Grid layout
+/// (doc/HOST_PAGE_PLAN.md §3.9): a 4 × 4 page, a screen of 4 controllers a row, the control set
+/// the paging window (one row, or two rows while 8 are paged). The surfaces turn the active set
+/// ([`super::client::EncoderFunction::SetSlot`]) and choose their mapping by the page's columns
+/// ([`super::client::SurfaceClient::with_columns_range_mapping`]); `HostPageShow` stays the same.
+pub const SCREEN_COLUMNS: usize = 4;
+
 impl HostSource {
     /// A source for a surface with these capabilities.
     pub fn new(capabilities: Capabilities) -> Self {

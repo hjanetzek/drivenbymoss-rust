@@ -27,6 +27,14 @@ handling (``hostpage …``).
   10 Mini pages are host pages of 6 + 4 rows; a show of 1 row, one Mini page a host page). The
   context buttons are cells after the grid block: ``columns * rows + row * 4 + k``, set = row.
   Cells which went away (a smaller page) are reported empty.
+- **Screen pages** (opt-in, ``HostPages(daw, screen_paging=8)`` or ``4``; zynthian's new Grid,
+  doc/HOST_PAGE_PLAN.md §3.9): in the Grid layout the sections which are not Mini sections show
+  their zynthian pages **unpacked, a page a row of a 4 × 4 host page** (page i of the section on
+  row i % 4 of host page i // 4, controller k in column k, a gap an empty cell). The control set
+  is the **paging window**: ``screen_paging // 4`` rows (two while 8 controllers are paged, the
+  rows 0-1 and 2-3; one with 4), the Chain's pages always one row a set (as zynthian's chain
+  controllers, which are not paged). ``HostCellSet`` = row // rows of a set, the empty places
+  too.
 - **Value math** (the host's): an encoder detent is zynthian's ``nudge`` (a list one item per
   click, floats by 1/100 of the range); a strip's travel moves the normalized value by
   delta/127 (fine: a tenth), stepped controllers accumulate and step at 1/(items - 1).
@@ -53,6 +61,8 @@ MINI_COLUMNS = 8
 """The cells of a Mini row (a Mini page's 4 × 2 pots)."""
 MINI_BUTTONS = 4
 """The context buttons of a Mini page (cells after the grid block)."""
+SCREEN_COLUMNS = SCREEN_ROWS = 4
+"""A host page of zynthian's pages unpacked (screen pages): 4 pages of 4 controllers."""
 TRAVEL = 127.0
 FINE = 10.0
 
@@ -309,8 +319,11 @@ class HostPages:
     """The simulated host's pages: one chain per track of the DAW (the selected track is shown)
     and the screen's selection."""
 
-    def __init__(self, daw, chains: list[Chain] | None = None, mini_pages: int = 0):
+    def __init__(self, daw, chains: list[Chain] | None = None, mini_pages: int = 0, screen_paging: int = 0):
         self.daw = daw
+        self.screen_paging = screen_paging
+        """0, or the controllers paged at once (4, 8): the Grid layout's sections as screen pages
+        (4 × 4, a zynthian page a row), a control set ``screen_paging // 4`` rows."""
         if chains is None:
             chains = []
             for track in daw.tracks:
@@ -381,11 +394,20 @@ class GridPage:
     name: str
     rows: list[GridRow]
     columns: int = GRID_COLUMNS
+    rows_per_set: int = 1
+    """The rows of a control set (a screen page's paging window), else 1."""
 
     @property
     def row_count(self) -> int:
-        """The rows reported (``HostPageRows``): 6 for rows of 6, a Mini page's own rows."""
-        return len(self.rows) if self.columns == MINI_COLUMNS else WINDOW_ROWS
+        """The rows reported (``HostPageRows``): 6 for rows of 6, a Mini or screen page's own rows."""
+        return len(self.rows) if self.columns in (MINI_COLUMNS, SCREEN_COLUMNS) else WINDOW_ROWS
+
+    @property
+    def set_count(self) -> int:
+        return -(-len(self.rows) // self.rows_per_set)
+
+    def set_of(self, row: int) -> int:
+        return row // self.rows_per_set
 
 
 class HostPageView:
@@ -430,6 +452,17 @@ class HostPageView:
                 windows = [rows[i:i + size] for i in range(0, len(rows), size)]
                 for w, window in enumerate(windows):
                     result.append(GridPage(f"{section.name} {w + 1}" if len(windows) > 1 else section.name, window, MINI_COLUMNS))
+                continue
+            if self.pages.screen_paging:
+                # A zynthian page a row, in place; the set: the paging window (the Chain one row)
+                rows = []
+                for page in section.pages:
+                    rows.append(GridRow(s, page.title, [(index, slot, control) for slot, control in enumerate(page.controls[:SCREEN_COLUMNS])]))
+                    index += 1
+                per_set = 1 if s == 0 else max(1, self.pages.screen_paging // CELLS_PER_SET)
+                for first in range(0, len(rows), SCREEN_ROWS):
+                    name = f"{section.name} {first + 1}-{min(first + SCREEN_ROWS, len(rows))}" if len(rows) > SCREEN_ROWS else section.name
+                    result.append(GridPage(name, rows[first:first + SCREEN_ROWS], SCREEN_COLUMNS, per_set))
                 continue
             controls = []
             for page in section.pages:
@@ -626,12 +659,14 @@ class HostPageView:
         for s, section in enumerate(chain.sections):
             put(M.HOST_SECTION_NAME | s << 16, section.name)
             put(M.HOST_SECTION_COLOR | s << 16, section.color)
-        put(M.HOST_SET_COUNT, len(rows))
-        for r, row in enumerate(rows):
-            put(M.HOST_SET_NAME | r << 16, row.name)
-            put(M.HOST_SET_SECTION | r << 16, row.section)
-            put(M.HOST_SET_COLOR | r << 16, chain.sections[row.section].color)
-        put(M.HOST_SET_SELECTED, row_index if rows else -1)
+        page = pages[page_index] if pages else GridPage("", [])
+        put(M.HOST_SET_COUNT, page.set_count)
+        for i in range(page.set_count):
+            members = rows[i * page.rows_per_set:(i + 1) * page.rows_per_set]
+            put(M.HOST_SET_NAME | i << 16, " / ".join(row.name for row in members))
+            put(M.HOST_SET_SECTION | i << 16, members[0].section)
+            put(M.HOST_SET_COLOR | i << 16, chain.sections[members[0].section].color)
+        put(M.HOST_SET_SELECTED, page.set_of(row_index) if rows else -1)
         put(M.HOST_SECTION_SELECTED, rows[row_index].section if rows else -1)
         selected_cell = -1
         block = columns * row_count
@@ -649,7 +684,7 @@ class HostPageView:
                 put(M.HOST_CELL_KIND | base, KIND_EMPTY)
                 put(M.HOST_CELL_NAME | base, "")
                 put(M.HOST_CELL_ENABLED | base, False)
-                put(M.HOST_CELL_SET | base, r if row is not None else -1)
+                put(M.HOST_CELL_SET | base, page.set_of(r) if row is not None else -1)
                 continue
             global_index, slot, _ = cells[column]
             put(M.HOST_CELL_KIND | base, control.kind)
@@ -660,7 +695,7 @@ class HostPageView:
             put(M.HOST_CELL_STEPS | base, control.steps)
             put(M.HOST_CELL_ON | base, control.on)
             put(M.HOST_CELL_ENABLED | base, True)
-            put(M.HOST_CELL_SET | base, r)
+            put(M.HOST_CELL_SET | base, page.set_of(r))
             if not button and (global_index, slot) == (screen.page, screen.slot):
                 selected_cell = cell
         put(M.HOST_PAGE_ROW, row_index)
@@ -754,7 +789,9 @@ class HostPageView:
 
     def select_set(self, index: int) -> bool:
         if self.grid:
-            self.select_grid_row(self.grid_row(index))
+            # The set's first row (a set of a screen page: the paging window's rows)
+            page = self.grid_page()
+            self.select_grid_row(self.grid_row(index * (page.rows_per_set if page is not None else 1)))
             return True
         sets = self.shown_sets()
         if 0 <= index < len(sets):

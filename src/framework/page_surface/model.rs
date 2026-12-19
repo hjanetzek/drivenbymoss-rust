@@ -242,6 +242,17 @@ impl PageModel {
         !self.sets.is_empty()
     }
 
+    /// The `k`-th cell (its ID) of the active control set, in reading order of the grid block:
+    /// the cells which name the set ([`Slot::set`], the empty places of the set's rows too), so
+    /// that a set of two rows of 4 has its upper row at 0-3 and its lower row at 4-7. Without
+    /// explicit sets (or without an active one) the active row's cell in column `k`.
+    pub fn set_slot(&self, k: usize) -> Option<usize> {
+        match self.active_set.filter(|_| self.has_sets()) {
+            Some(set) => (0..(self.columns * self.rows).min(self.slots.len())).filter(|id| self.slots[*id].set == Some(set)).nth(k),
+            None => self.slot_id(self.active_row, k),
+        }
+    }
+
     /// The control set of a row.
     pub fn control_set(&self, row: usize) -> usize {
         row / self.rows_per_set.max(1)

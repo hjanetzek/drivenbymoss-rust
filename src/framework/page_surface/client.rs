@@ -12,10 +12,11 @@
 //! sends the input and shows what the source reports (doc/HOST_PAGE_PLAN.md §D.4).
 
 use std::cell::RefCell;
+use std::ops::RangeInclusive;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use super::{Capabilities, Input, LinkState, PageModel, PageSource, SourceEvent, TurnUnit, GRID_SIZE};
+use super::{Capabilities, Input, LinkState, PageModel, PageSource, SourceEvent, TurnUnit, GRID_SIZE, MAX_SIZE};
 use crate::daw::model::Model;
 use crate::framework::value_changer::{RelativeEncoding, ValueChanger};
 
@@ -46,6 +47,11 @@ pub enum EncoderFunction {
     None,
     /// The slot of the active row in this column.
     RowSlot(usize),
+    /// The k-th cell of the active control set in reading order ([`PageModel::set_slot`]): on
+    /// the host's 4-column pages a set of two rows of 4 has cells 0-3 in its upper and 4-7 in its
+    /// lower row, a set of one row cells 0-3. Without explicit sets the active row's cell in
+    /// column k.
+    SetSlot(usize),
     /// The selected slot.
     Selected { fine: bool },
     /// An extra value of the source.
@@ -80,7 +86,7 @@ impl EncoderFunction {
     }
 
     fn turns_row_slots(self) -> bool {
-        matches!(self, EncoderFunction::RowSlot(_) | EncoderFunction::RowSlotOrSelected { .. } | EncoderFunction::RowSlotOrExtra { .. })
+        matches!(self, EncoderFunction::RowSlot(_) | EncoderFunction::SetSlot(_) | EncoderFunction::RowSlotOrSelected { .. } | EncoderFunction::RowSlotOrExtra { .. })
     }
 }
 
@@ -286,9 +292,10 @@ struct Entry {
     model: PageModel,
     /// The mapping of the source if it has one of its own (else the client's).
     mapping: Option<SurfaceMapping>,
-    /// Mappings for pages of at least this many columns (the widest which fits the model wins,
-    /// before `mapping`): e.g. the host's 8-column Mini pages on all 8 pads and strips.
-    by_columns: Vec<(usize, SurfaceMapping)>,
+    /// Mappings for pages of a range of columns (of the ranges which hold the model's columns
+    /// the one with the highest start wins, before `mapping`): e.g. the host's 8-column Mini
+    /// pages on all 8 pads and strips, its 4-column pages (zynthian's screens a row) on 4.
+    by_columns: Vec<(RangeInclusive<usize>, SurfaceMapping)>,
 }
 
 impl Entry {
@@ -296,7 +303,7 @@ impl Entry {
     /// source yet, the host without a page: its default size) has no geometry of its own.
     fn mapping(&self) -> Option<&SurfaceMapping> {
         let columns = if self.model.pages.is_empty() { 0 } else { self.model.columns };
-        self.by_columns.iter().filter(|(min, _)| columns >= *min).max_by_key(|(min, _)| *min).map(|(_, m)| m).or(self.mapping.as_ref())
+        self.by_columns.iter().filter(|(range, _)| range.contains(&columns)).max_by_key(|(range, _)| *range.start()).map(|(_, m)| m).or(self.mapping.as_ref())
     }
 }
 
@@ -353,14 +360,27 @@ impl SurfaceClient {
     /// the current model's columns change (and resets the anchors); the source and its
     /// `Shown` stay as they are.
     pub fn with_columns_mapping(mut self, index: usize, columns: usize, mapping: SurfaceMapping) -> Self {
+        self.set_columns_mapping(index, columns..=MAX_SIZE, mapping);
+        self
+    }
+
+    /// Give a source a mapping for the pages of a range of columns, e.g. `1..=4` for the host's
+    /// 4-column pages (zynthian's controller screens a row of 4): it wins over a mapping for
+    /// pages of at least fewer columns ([`Self::with_columns_mapping`]) and does not reach wider
+    /// pages, which keep the source's mapping.
+    pub fn with_columns_range_mapping(mut self, index: usize, columns: RangeInclusive<usize>, mapping: SurfaceMapping) -> Self {
+        self.set_columns_mapping(index, columns, mapping);
+        self
+    }
+
+    fn set_columns_mapping(&mut self, index: usize, columns: RangeInclusive<usize>, mapping: SurfaceMapping) {
         if let Some(entry) = self.entries.get_mut(index) {
-            entry.by_columns.retain(|(min, _)| *min != columns);
+            entry.by_columns.retain(|(range, _)| *range != columns);
             entry.by_columns.push((columns, mapping));
         }
         if index == self.current {
             self.reset_anchors();
         }
-        self
     }
 
     pub fn into_shared(self) -> SharedClient {
@@ -615,31 +635,37 @@ impl SurfaceClient {
         self.mapping().encoders.get(index).map(|f| f.resolve(self.model()))
     }
 
-    /// The column of the active row which an encoder turns, `None` if it turns no cell.
-    pub fn encoder_column(&self, index: usize) -> Option<usize> {
-        match self.encoder_function(index)? {
-            EncoderFunction::RowSlot(column) => Some(column),
-            _ => None,
-        }
+    /// True if an encoder turns a cell of the grid (of the active row or set), whether the
+    /// current page has one there or not.
+    pub fn encoder_turns_a_cell(&self, index: usize) -> bool {
+        matches!(self.encoder_function(index), Some(EncoderFunction::RowSlot(_) | EncoderFunction::SetSlot(_)))
     }
 
-    /// Assign the active row's cell in `column` to slot `slot` of the source's remote control
-    /// page (e.g. Select + a strip touch on the JAM); the name of the cell for a notification
-    /// (empty for an empty cell, which clears the slot), `None` without such a cell.
-    pub fn assign_row_cell(&mut self, column: usize, slot: i32) -> Option<String> {
-        let (id, name) = {
-            let model = self.model();
-            let id = model.slot_id(model.active_row, column)?;
-            (id, model.slot(id).map(|s| s.name.clone()).unwrap_or_default())
-        };
+    /// The cell (slot ID) of the active row or set which an encoder turns, `None` if it turns no
+    /// cell or the page has none there.
+    pub fn encoder_cell(&self, index: usize) -> Option<usize> {
+        self.cell_of(self.encoder_function(index)?)
+    }
+
+    /// Assign the cell an encoder turns to slot `slot` of the source's remote control page (e.g.
+    /// Select + a strip touch on the JAM); the name of the cell for a notification (empty for an
+    /// empty cell, which clears the slot), `None` without such a cell.
+    pub fn assign_encoder_cell(&mut self, index: usize, slot: i32) -> Option<String> {
+        let id = self.encoder_cell(index)?;
+        let name = self.model().slot(id).map(|s| s.name.clone()).unwrap_or_default();
         self.send(Input::SlotAssign { id, slot });
         Some(name)
     }
 
-    /// The slot of the active row in a column.
-    fn row_slot(&self, column: usize) -> Option<usize> {
+    /// The cell of a resolved encoder function: the active row's cell in a column, the k-th
+    /// cell of the active set.
+    fn cell_of(&self, function: EncoderFunction) -> Option<usize> {
         let model = self.model();
-        model.slot_id(model.active_row, column)
+        match function {
+            EncoderFunction::RowSlot(column) => model.slot_id(model.active_row, column),
+            EncoderFunction::SetSlot(k) => model.set_slot(k),
+            _ => None,
+        }
     }
 
     /// The touch of an encoder: an absolute one starts again; a touch-sensitive slot is
@@ -648,11 +674,9 @@ impl SurfaceClient {
         if let Some(anchor) = self.anchors.get_mut(index) {
             *anchor = None;
         }
-        if let Some(EncoderFunction::RowSlot(column)) = self.encoder_function(index) {
-            if let Some(id) = self.row_slot(column) {
-                if self.mapping().touch_encoders && self.model().slot(id).is_some_and(|s| s.kind.is_turnable() && s.enabled) {
-                    self.send(Input::SlotTouch { id, on: touched });
-                }
+        if let Some(id) = self.encoder_cell(index) {
+            if self.mapping().touch_encoders && self.model().slot(id).is_some_and(|s| s.kind.is_turnable() && s.enabled) {
+                self.send(Input::SlotTouch { id, on: touched });
             }
         }
     }
@@ -678,8 +702,8 @@ impl SurfaceClient {
         }
         let unit = self.mapping().encoder_kind.unit();
         match function {
-            EncoderFunction::RowSlot(column) => {
-                if let Some(id) = self.row_slot(column) {
+            EncoderFunction::RowSlot(_) | EncoderFunction::SetSlot(_) => {
+                if let Some(id) = self.cell_of(function) {
                     if self.model().slot(id).is_some_and(|s| s.kind.is_turnable() && s.enabled) {
                         self.send(Input::SlotTurn { id, delta, fine, unit });
                     }
@@ -708,9 +732,8 @@ impl SurfaceClient {
     pub fn encoder_slot(&self, index: usize) -> Option<&super::Slot> {
         let model = self.model();
         let id = match self.encoder_function(index)? {
-            EncoderFunction::RowSlot(column) => self.row_slot(column)?,
             EncoderFunction::Selected { .. } => model.selected_slot?,
-            _ => return None,
+            function => self.cell_of(function)?,
         };
         model.slot(id)
     }
@@ -725,8 +748,8 @@ impl SurfaceClient {
         let to_midi = |value: f32| (value.clamp(0.0, 1.0) * 127.0).round() as i32;
         let model = self.model();
         match self.encoder_function(index)? {
-            EncoderFunction::RowSlot(column) => {
-                let slot = model.slot(self.row_slot(column)?)?;
+            function @ (EncoderFunction::RowSlot(_) | EncoderFunction::SetSlot(_)) => {
+                let slot = model.slot(self.cell_of(function)?)?;
                 (slot.kind != super::SlotKind::Empty && slot.enabled).then(|| (to_midi(slot.value), slot.color))
             }
             EncoderFunction::Selected { .. } => {
@@ -908,6 +931,64 @@ pub(crate) mod tests {
             inputs(provider.poll(|| model.clone())),
             [Input::SlotTurn { id: 23, delta: 1, fine: false, unit: TurnUnit::Travel }, Input::SlotPress { id: 23 }, Input::SectionSelect { section: 1 }, Input::SetStep { delta: -1 }]
         );
+    }
+
+    /// A 4-column page with sets of `set_rows` rows (the paging window), the active set `set`.
+    fn screens(set_rows: usize, set: usize) -> PageModel {
+        let mut model = PageModel { pages: vec!["P".into()], columns: 4, rows: 4, slots: vec![Slot::default(); 16], ..PageModel::default() };
+        model.sets = vec![ControlSet::default(); 4 / set_rows];
+        for (id, slot) in model.slots.iter_mut().enumerate() {
+            *slot = Slot { kind: SlotKind::Fader, enabled: true, set: Some(id / 4 / set_rows), ..Slot::default() };
+        }
+        model.active_set = Some(set);
+        model.active_row = set * set_rows;
+        model
+    }
+
+    #[test]
+    fn set_slots_are_the_active_sets_cells_in_reading_order() {
+        let two = screens(2, 1);
+        assert_eq!((0..9).map(|k| two.set_slot(k)).collect::<Vec<_>>(), [Some(8), Some(9), Some(10), Some(11), Some(12), Some(13), Some(14), Some(15), None]);
+        let one = screens(1, 2);
+        assert_eq!((0..5).map(|k| one.set_slot(k)).collect::<Vec<_>>(), [Some(8), Some(9), Some(10), Some(11), None]);
+        // Without sets: the active row's cell in the column
+        let plain = PageModel { active_row: 1, ..PageModel::default() };
+        assert_eq!((plain.set_slot(0), plain.set_slot(5), plain.set_slot(6)), (Some(6), Some(11), None));
+    }
+
+    #[test]
+    fn the_mapping_by_the_page_columns() {
+        let link = "test-client-columns";
+        let daw = daw();
+        let mut provider = provide(link, "P").unwrap();
+        let narrow = SurfaceMapping::new(8, 8).encoders(EncoderKind::Absolute, (0..8).map(EncoderFunction::SetSlot).collect());
+        let wide = SurfaceMapping::new(8, 8).encoders(EncoderKind::Absolute, (0..8).map(EncoderFunction::RowSlot).collect());
+        let mut client = SurfaceClient::link(link, jam_like()).with_columns_mapping(0, 8, wide).with_columns_range_mapping(0, 1..=4, narrow);
+        let encoders = |client: &SurfaceClient| client.mapping().encoders[0];
+        // No page: the client's mapping
+        assert_eq!(encoders(&client), EncoderFunction::RowSlot(0));
+        let mut model = screens(2, 1);
+        provider.poll(|| model.clone());
+        client.poll(&daw);
+        assert_eq!(encoders(&client), EncoderFunction::SetSlot(0));
+        // Strips 1 and 8 on the set's cells 8 and 15, their values and the turns
+        assert_eq!((client.encoder_cell(0), client.encoder_cell(7)), (Some(8), Some(15)));
+        assert!(client.encoder_turns_a_cell(7));
+        let now = Instant::now();
+        client.on_encoder(7, 10, false, now);
+        client.on_encoder(7, 12, false, now);
+        assert_eq!(inputs(provider.poll(|| model.clone())), [Input::SlotTurn { id: 15, delta: 2, fine: false, unit: TurnUnit::Travel }]);
+        // 6 columns: not the 4-column range (nor at least 8): the client's mapping
+        model = PageModel { pages: vec!["P".into()], ..PageModel::default() };
+        provider.broadcast(&ModelChange::Snapshot(Box::new(model.clone())));
+        client.poll(&daw);
+        assert_eq!(encoders(&client), EncoderFunction::RowSlot(0));
+        assert_eq!(client.mapping().encoders.len(), 8);
+        // 8 columns: at least 8
+        model = PageModel { pages: vec!["P".into()], columns: 8, rows: 1, slots: vec![Slot::default(); 8], ..PageModel::default() };
+        provider.broadcast(&ModelChange::Snapshot(Box::new(model)));
+        client.poll(&daw);
+        assert_eq!(client.mapping().encoders[7], EncoderFunction::RowSlot(7));
     }
 
     #[test]
