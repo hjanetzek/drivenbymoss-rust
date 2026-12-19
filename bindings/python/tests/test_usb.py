@@ -48,14 +48,28 @@ class Listener:
         return connection
 
     @staticmethod
-    def read_frame(connection: socket.socket) -> bytes:
+    def read_exactly(connection: socket.socket, count: int) -> bytes:
         data = bytearray()
-        while len(data) < FRAME_BYTES:
-            chunk = connection.recv(FRAME_BYTES - len(data))
+        while len(data) < count:
+            chunk = connection.recv(count - len(data))
             if not chunk:
                 break
             data += chunk
         return bytes(data)
+
+    @staticmethod
+    def read_frame(connection: socket.socket) -> bytes:
+        """The next display frame; skips the simulator side channel's messages ("DBMV", version,
+        kind, a 21-bit length in 3 bytes of 7 bits, the payload; src/controller/push/sim_values.rs)."""
+        while True:
+            head = Listener.read_exactly(connection, 4)
+            if head != b"DBMV":
+                return head + Listener.read_exactly(connection, FRAME_BYTES - len(head))
+            header = Listener.read_exactly(connection, 5)
+            if len(header) < 5:
+                return b""
+            length = header[2] | header[3] << 7 | header[4] << 14
+            Listener.read_exactly(connection, length)
 
     def close(self):
         self.server.close()
